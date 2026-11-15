@@ -2,14 +2,16 @@
   "name": "qualia-master-game-asset-factory",
   "private": true,
   "version": "1.0.0",
-  "description": "QUALIA Master Game Asset Factory & Pipeline Studio — concept, slice, extrude, texture, tag and export game assets in one app.",
+  "description": "QUALIA Master Game Asset Factory & Pipeline Studio \u2014 concept, slice, extrude, texture, tag and export game assets in one app.",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
-    "server": "python3 server/asset_compiler_server.py"
+    "server": "python3 server/asset_compiler_server.py",
+    "build:studio": "tsc -b && vite build --outDir studio_dist --base ./ --emptyOutDir",
+    "bridge": "python3 qualia_local_bridge.py"
   },
   "dependencies": {
     "delaunator": "^5.0.1",

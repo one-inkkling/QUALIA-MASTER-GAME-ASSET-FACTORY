@@ -6,3 +6,11 @@ __pycache__/
 .venv/
 server/exports/
 .DS_Store
+
+# QUALIA Local Bridge: generated / machine-specific
+assets/
+qualia_bridge_config.json
+workflows/*.json
+inbox/*
+!inbox/README.txt
+.env
