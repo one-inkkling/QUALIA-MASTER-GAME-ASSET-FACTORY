@@ -333,3 +333,36 @@ pre.json.tall { max-height: 340px; }
   .brand { min-width: 0; }
   .brand-sub { display: none; }
 }
+
+/* ── E · Outfit Forge ── */
+.outfit { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; align-items: start; }
+.outfit-col, .outfit-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ref-thumb { position: relative; }
+.ref-thumb img { height: 72px; border-radius: 6px; border: 1px solid var(--line2); display: block; }
+.ref-thumb .chip-x { position: absolute; top: -6px; right: -6px; background: #000; border-radius: 50%; width: 18px; height: 18px; color: #fff; }
+.btn.big-step { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 13.5px; padding: 10px 12px; text-align: left; }
+.btn.big-step i { font-style: normal; display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #000; color: var(--accent); }
+.slot-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.slot-card { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; min-height: 200px; overflow: hidden; }
+.slot-card.ok { border-color: #2f6a45; }
+.slot-card.failed { border-color: #7a2d30; }
+.slot-head { display: flex; justify-content: space-between; padding: 5px 8px; font-size: 10.5px; letter-spacing: 0.07em; text-transform: uppercase; background: var(--panel2); border-bottom: 1px solid var(--line); }
+.slot-pic { flex: 1; display: grid; place-items: center; min-height: 140px; }
+.slot-pic img { max-width: 100%; max-height: 150px; }
+.slot-meta { display: flex; gap: 8px; flex-wrap: wrap; padding: 5px 8px; font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); min-height: 26px; }
+.slot-meta a { color: var(--accent2); }
+.tag3d { border: 1px solid; border-radius: 4px; padding: 0 5px; font-size: 10px; }
+.tag3d.t { color: var(--ok); }
+.tag3d.f { color: var(--warn); }
+.fig { margin: 0; background: var(--bg2); border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+.fig img { max-height: 180px; max-width: 100%; display: block; }
+.fig figcaption { font-size: 10.5px; color: var(--muted); padding-top: 3px; }
+.field-grid.three { grid-template-columns: 1fr 1fr 1fr; }
+
+/* ── F · Avatar Forge ── */
+.avatar-forge { display: flex; flex-direction: column; gap: 10px; }
+.af-banner { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; }
+.af-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.grid-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+label.btn { display: inline-flex; align-items: center; cursor: pointer; }
+@media (max-width: 1100px) { .outfit, .af-grid { grid-template-columns: 1fr; } .slot-grid { grid-template-columns: 1fr 1fr; } }

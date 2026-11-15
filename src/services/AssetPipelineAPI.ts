@@ -5,7 +5,8 @@ import { buildWorkflow, type WorkflowId, type WorkflowParams } from './comfyWork
 import { bytesToBase64, dataUrlToBytes, sleep } from '../lib/util';
 
 export const DEFAULT_BRIDGES: BridgeConfig = {
-  comfyUrl: 'http://127.0.0.1:8188',
+  // inside the QUALIA desktop window ComfyUI is reached through the engine (no CORS flag needed)
+  comfyUrl: typeof location !== 'undefined' && location.port === '8765' ? `${location.origin}/comfy` : 'http://127.0.0.1:8188',
   unrealUrl: 'http://127.0.0.1:8000/mcp',
   llmUrl: 'http://127.0.0.1:11434/v1',
   llmModel: 'llama3.1',

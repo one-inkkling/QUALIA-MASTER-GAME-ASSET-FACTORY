@@ -58,9 +58,9 @@ except ImportError:  # pragma: no cover
     requests = None  # type: ignore
 
 try:  # web stack is only needed for serving; --selftest and --install-addon work without it
-    from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+    from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
-    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
     from fastapi.staticfiles import StaticFiles
 except ImportError:  # pragma: no cover
     FastAPI = None  # type: ignore
@@ -78,7 +78,6 @@ JOBS_DIR = ASSETS / "jobs"
 NIGHT_DIR = ASSETS / "night_shift"
 WORKFLOWS = DATA / "workflows"
 INBOX = DATA / "inbox"
-UI_DIR = ROOT / "bridge_ui"
 STUDIO_DIR = ROOT / "studio_dist"
 CONFIG_PATH = DATA / "qualia_bridge_config.json"
 ADDON_FILE = ROOT / "qualia_twin_avatar_forge.py"
@@ -1497,6 +1496,14 @@ def install_blender_addon(enable: bool = True) -> dict[str, Any]:
             dst.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ADDON_FILE, dst / ADDON_FILE.name)
             rep["installed"].append(str(dst / ADDON_FILE.name))
+            pack = ROOT / "blender_assets" / "qualia_human.npz"
+            if pack.exists():  # the AAA human body pack travels with the add-on
+                tgt = dst / pack.name
+                if not tgt.exists() or tgt.stat().st_size != pack.stat().st_size or tgt.stat().st_mtime < pack.stat().st_mtime:
+                    shutil.copy2(pack, tgt)
+                shutil.copy2(ROOT / "blender_assets" / "LICENSE_ASSETS.txt", dst / "qualia_human_LICENSE_ASSETS.txt")
+            else:
+                rep["notes"].append("blender_assets/qualia_human.npz is missing: Blender will use the basic procedural body")
             start = root / v / "scripts" / "startup"
             start.mkdir(parents=True, exist_ok=True)
             (start / "qualia_forge_autoload.py").write_text(autoload, encoding="utf-8")
@@ -2048,11 +2055,25 @@ def build_app():
         return status()
 
     @app.get("/", response_class=HTMLResponse)
-    def dashboard():
-        f = UI_DIR / "index.html"
+    def studio_index():
+        f = STUDIO_DIR / "index.html"
         if not f.exists():
-            return HTMLResponse("<h1>QUALIA Local Bridge</h1><p>bridge_ui/index.html is missing.</p>", status_code=200)
-        return FileResponse(f, media_type="text/html")
+            return HTMLResponse("<h1>QUALIA Studio</h1><p>studio_dist is missing: run <code>npm run build:studio</code>.</p>")
+        return FileResponse(f, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    @app.api_route("/comfy/{path:path}", methods=["GET", "POST"])
+    async def comfy_proxy(path: str, request: Request):
+        """Same-origin pass-through to ComfyUI, so the studio never needs ComfyUI's CORS flag."""
+        body = await request.body()
+        headers = {k: v for k, v in request.headers.items() if k.lower() in ("content-type", "accept")}
+
+        def _go():
+            return requests.request(request.method, f"{COMFY.url}/{path}", params=dict(request.query_params), data=body or None, headers=headers, timeout=600)
+        try:
+            r = await asyncio.get_running_loop().run_in_executor(None, _go)
+        except Exception as e:
+            return JSONResponse({"error": f"ComfyUI unreachable: {e.__class__.__name__}"}, status_code=502)
+        return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
 
     async def _read_uploads(files: Optional[list[UploadFile]]) -> tuple[list[bytes], list[str]]:
         blobs, names = [], []
@@ -2349,12 +2370,12 @@ def build_app():
         return out
 
     app.mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets")
-    if STUDIO_DIR.exists():
-        app.mount("/studio", StaticFiles(directory=str(STUDIO_DIR), html=True), name="studio")
-    else:
-        @app.get("/studio")
-        def studio_missing():
-            return RedirectResponse("/")
+
+    @app.get("/studio")
+    def studio_compat():
+        return RedirectResponse("/")
+    if (STUDIO_DIR / "app").exists():
+        app.mount("/app", StaticFiles(directory=str(STUDIO_DIR / "app")), name="studio_app")
     return app
 
 
@@ -2441,7 +2462,8 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="QUALIA Local Bridge")
     ap.add_argument("--host", default=CFG["host"])
     ap.add_argument("--port", type=int, default=int(CFG["port"]))
-    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--no-browser", action="store_true", help="do not open any window (headless engine)")
+    ap.add_argument("--browser", action="store_true", help="open in the web browser instead of the desktop window")
     ap.add_argument("--selftest", action="store_true", help="run the offline self-test and exit")
     ap.add_argument("--install-addon", action="store_true", help="install the Blender add-on and exit")
     ap.add_argument("--night-shift", action="store_true", help="start the overnight design batch on /inbox right away")
@@ -2482,9 +2504,43 @@ def main() -> None:
             NIGHT.plan(INBOX, ["cyberpunk", "hell", "clean", "super_scifi", "causality", "qualia"], 2, 10, False, True, False, "", 300)
             NIGHT.start()
         threading.Thread(target=_kick, daemon=True).start()
-    if CFG.get("open_browser", True) and not args.no_browser:
-        threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    if args.no_browser or not CFG.get("open_browser", True):
+        uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+        return
+    if not args.browser and run_desktop_window(app, args.host, args.port, url):
+        return
+    threading.Timer(1.5, lambda: webbrowser.open(url)).start()
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+
+def run_desktop_window(app, host: str, port: int, url: str) -> bool:
+    """QUALIA Studio as a native desktop window (Edge WebView2 on Windows). The engine runs in a
+    background thread and stops when the window is closed. Returns False if no native window is available."""
+    try:
+        import webview  # pywebview
+    except Exception:
+        return False
+    import uvicorn
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level="warning"))
+    t = threading.Thread(target=server.run, daemon=True, name="qualia-engine")
+    t.start()
+    for _ in range(100):
+        try:
+            if requests is not None and requests.get(url + "/health", timeout=0.5).ok:
+                break
+        except Exception:
+            time.sleep(0.1)
+    try:
+        webview.create_window("QUALIA Studio", url, width=1680, height=1020, min_size=(1100, 700), background_color="#0B0D12", text_select=True)
+        webview.start(private_mode=False)
+    except Exception as e:
+        print(f"[QUALIA] desktop window unavailable ({e.__class__.__name__}: {e}); opening the browser instead")
+        webbrowser.open(url)
+        t.join()
+        return True
+    server.should_exit = True
+    t.join(timeout=5)
+    return True
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ import { debouncedIdbStorage } from './idbStorage';
 import { nowIso, snake, uid } from '../lib/util';
 import { defaultPbr } from '../lib/pbr';
 
-export type Tab = 'pipeline' | 'concept' | 'forge' | 'weaver' | 'vault' | 'graph' | 'bridges';
+export type Tab = 'pipeline' | 'concept' | 'forge' | 'weaver' | 'vault' | 'graph' | 'outfit' | 'avatar' | 'bridges';
 
 export interface Toast {
   id: string;

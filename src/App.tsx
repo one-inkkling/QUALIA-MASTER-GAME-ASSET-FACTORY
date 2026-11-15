@@ -11,6 +11,8 @@ import { ThreadWeaver } from './components/ThreadWeaver';
 import { AssetVault } from './components/AssetVault';
 import { OntologyGraph } from './components/OntologyGraph';
 import { BridgesPanel } from './components/BridgesPanel';
+import { OutfitForge } from './components/OutfitForge';
+import { AvatarForge } from './components/AvatarForge';
 import { ConceptForge } from './components/ConceptForge';
 import { JobQueue } from './components/JobQueue';
 
@@ -21,6 +23,8 @@ const TABS: { id: Tab; label: string; hint: string }[] = [
   { id: 'weaver', label: 'B3 · Thread-Weaver', hint: 'Apparel & PBR texture generator' },
   { id: 'vault', label: 'C · Asset Vault', hint: 'Browser, filter matrix, Objective Information JSON' },
   { id: 'graph', label: 'C · Ontology Graph', hint: 'Node graph of assets ↔ tags' },
+  { id: 'outfit', label: 'E · Outfit Forge', hint: 'Photo → 9-slot breakdown → Trellis 3D → Blender, patterns, Night Shift' },
+  { id: 'avatar', label: 'F · Avatar Forge', hint: 'Live control of the Blender human & creature engines' },
   { id: 'bridges', label: 'D · API Bridges', hint: 'ComfyUI, Unreal MCP, LLM, Python compiler' },
 ];
 
@@ -153,6 +157,8 @@ export default function App() {
               {tab === 'weaver' && <ThreadWeaver />}
               {tab === 'vault' && <AssetVault />}
               {tab === 'graph' && <OntologyGraph />}
+              {tab === 'outfit' && <OutfitForge />}
+              {tab === 'avatar' && <AvatarForge />}
               {tab === 'bridges' && <BridgesPanel />}
             </>
           )}

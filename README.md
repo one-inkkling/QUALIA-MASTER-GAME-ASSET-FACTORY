@@ -1,5 +1,31 @@
 # QUALIA — Master Game Asset Factory & Pipeline Studio
 
+## How to click it (Windows)
+
+1. **Double-click `START_QUALIA_STUDIO.bat`.** First run installs everything it needs (internet needed once), puts the
+   QUALIA FORGE add-on into Blender, and opens **QUALIA Studio in its own window**. After that it works offline.
+2. **Open ComfyUI and Blender** as you normally do. The lights in the top-right of QUALIA Studio turn green.
+   One time only: in the **E · Outfit Forge** tab press *Add a ComfyUI workflow* and pick your FLUX edit workflow and your
+   `3d_pixel3d_trellis2` workflow (saved from ComfyUI with *Workflow → Export (API)*).
+3. **Work.** *E · Outfit Forge*: drop an outfit photo → **1 Extract & Slice** → **2 Send to Trellis 3D** → **3 Push to Blender Avatar**.
+   *F · Avatar Forge* drives the Blender human and creatures live. For hundreds of designs overnight, put photos in `inbox/`
+   and double-click **`START_NIGHT_SHIFT.bat`**.
+
+Everything lives in one program: QUALIA Studio (tabs A–F) plus its local engine (`qualia_local_bridge.py`) and the Blender
+add-on (`qualia_twin_avatar_forge.py`). Nothing goes to the internet; generated files land in `assets/`.
+
+### Blender: QUALIA FORGE tab (N-panel)
+- **AAA human**: artist-modelled base body (CC0 MakeHuman assets, `blender_assets/`) with 163-bone game skeleton,
+  per-vertex skin weights, eyes, teeth and lashes. Identity (gender, age, height in metres, proportions, heritage),
+  physique, and **373 anatomy sliders** across 17 feature groups (brows, eyes, nose, lips, jaw, ears, cheeks, torso, legs,
+  hands, 34 expression units, asymmetry…). **Sculpt** button: click a feature on the body and drag; the matching anatomy
+  slider follows the mouse (Shift = fine, mirror symmetry on). Save / load characters as `.json`.
+- Skin shader with lips, blush, brows, scalp shading, iris colour, and the 10 omni-state looks (scars, zombie, healing wave,
+  ghost, glowing veins, scales, chrome…). Skin tone follows heritage until you pick a colour.
+- 4-mode hair grown from the real scalp; amputee / prosthetic limbs; 9-slot wardrobe auto-snap with live body binding.
+- Creature & Nightmare Forge, pre-rigged; FBX retarget with phase-offset gaits; game-ready GLB / FBX export.
+
+
 One web app to concept, slice, sketch, extrude, block out, texture, tag, manage and export game assets: weapons, multi-floor buildings, characters, modular apparel, PBR materials and engine-logic JSON. An optional Python compiler and local AI/engine bridges plug in when they're running.
 
 Everything works in the browser with no servers running. The bridges (ComfyUI, Unreal Engine 5 MCP, a local LLM, and the Python compiler) light up when they're reachable. When they're offline, the app falls back to its in-browser pipeline.

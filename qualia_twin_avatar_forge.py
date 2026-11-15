@@ -62,7 +62,7 @@ GN_HAIR = "QUALIA_Hair_GeoNodes"
 MAT_SKIN = "QUALIA_OmniSkin_Shader"
 MAT_PROS = "QUALIA_Prosthetic_Alloy"
 MAT_HAIR = "QUALIA_Hair"
-GN_VERSION = 5
+GN_VERSION = 10
 
 _busy = {"lock": False}  # suppress property update cascades while we set many values
 
@@ -743,10 +743,50 @@ def build_avatar(context, rig, kind, name):
     return arm_obj, body, cage
 
 
+def _measure_height(A, p, h):
+    old = p.h_height
+    _busy["lock"] = True
+    try:
+        p.h_height = h
+        co, _ = compute_human_coords(A, p)
+    finally:
+        p.h_height = old
+        _busy["lock"] = False
+    z = co[A.objects["body"]["verts_full"], 2]
+    return float(z.max() - z.min())
+
+
+def _match_height(context=None):
+    """Translate the 'height in metres' control into the anatomical height morph (no fake scaling)."""
+    p = _props(context)
+    A = human_assets()
+    if A is None or p.height_mode != "METRES":
+        return
+    h0, hmid, h1 = _measure_height(A, p, 0.0), _measure_height(A, p, 0.5), _measure_height(A, p, 1.0)
+    if p.height <= hmid:
+        t = 0.5 * (p.height - h0) / max(1e-4, hmid - h0)
+    else:
+        t = 0.5 + 0.5 * (p.height - hmid) / max(1e-4, h1 - hmid)
+    t = max(0.0, min(1.0, t))
+    _busy["lock"] = True
+    try:
+        p.h_height = t
+    finally:
+        _busy["lock"] = False
+    av = find_avatar("human", context)
+    if av is not None:
+        hm = h0 + (hmid - h0) * (t / 0.5) if t <= 0.5 else hmid + (h1 - hmid) * ((t - 0.5) / 0.5)
+        f = p.height / hm if hm > 0 else 1.0  # beyond the anatomical range (giants / tiny folk): uniform scale for the rest
+        av.scale = (f, f, f) if abs(f - 1) > 0.01 else (1, 1, 1)
+
+
 def apply_human_params(context=None):
     p = _props(context)
     av = find_avatar("human", context)
     if av is None:
+        return
+    if av.get("qualia_mh"):
+        apply_mh_morphs(context)
         return
     body, cage = child_by_role(av, "body"), child_by_role(av, "cage")
     for prop, label, _attr, _k in MORPH_INPUTS:
@@ -982,12 +1022,14 @@ HAIR_INPUTS = [
     ("Gravity", "NodeSocketFloat", 0.8, 0.0, 3.0), ("Sweep", "NodeSocketFloat", 0.25, -1.0, 1.0), ("Sides", "NodeSocketInt", 6, 3, 16),
     ("Braid", "NodeSocketFloat", 0.0, 0.0, 0.05), ("Buns", "NodeSocketInt", 0, 0, 2), ("Stiffness", "NodeSocketFloat", 0.18, 0.01, 1.0),
     ("Damping", "NodeSocketFloat", 0.12, 0.0, 1.0), ("Seed", "NodeSocketInt", 1, 0, 9999), ("Material", "NodeSocketMaterial", None, None, None),
+    ("Use Input Scalp", "NodeSocketBool", False, None, None), ("Head Center", "NodeSocketVector", (0.0, 0.0, 0.0), None, None),
+    ("Bangs", "NodeSocketFloat", 0.85, 0.0, 1.0), ("Volume", "NodeSocketFloat", 0.3, 0.0, 1.0), ("Flatness", "NodeSocketFloat", 1.0, 0.05, 1.0),
 ]
 HAIR_MODES = {  # preset values per generator mode
-    "ANIME": {"Mode": 0, "Density": 46, "Thickness": 0.03, "Taper": 0.92, "Curl Radius": 0.0, "Frizz": 0.0, "Sides": 5, "Braid": 0.0, "Buns": 0, "Gravity": 1.4},
-    "SALON": {"Mode": 1, "Density": 90, "Thickness": 0.012, "Taper": 0.35, "Curl Radius": 0.018, "Curl Turns": 5.0, "Frizz": 0.0, "Sides": 6, "Braid": 0.0, "Buns": 0, "Gravity": 1.0},
-    "STRANDS": {"Mode": 2, "Density": 2600, "Thickness": 0.0012, "Taper": 0.6, "Curl Radius": 0.0, "Frizz": 0.006, "Sides": 3, "Braid": 0.0, "Buns": 0, "Gravity": 1.1},
-    "PHYSICS": {"Mode": 3, "Density": 46, "Thickness": 0.028, "Taper": 0.9, "Curl Radius": 0.0, "Frizz": 0.0, "Sides": 5, "Braid": 0.0, "Buns": 0, "Gravity": 0.9},
+    "ANIME": {"Mode": 0, "Flatness": 0.55, "Density": 260, "Thickness": 0.012, "Taper": 0.92, "Curl Radius": 0.0, "Frizz": 0.0, "Sides": 8, "Braid": 0.0, "Buns": 0, "Gravity": 1.4},
+    "SALON": {"Mode": 1, "Flatness": 0.8, "Density": 160, "Thickness": 0.006, "Taper": 0.35, "Curl Radius": 0.018, "Curl Turns": 5.0, "Frizz": 0.0, "Sides": 6, "Braid": 0.0, "Buns": 0, "Gravity": 1.0},
+    "STRANDS": {"Mode": 2, "Flatness": 1.0, "Density": 2600, "Thickness": 0.0012, "Taper": 0.6, "Curl Radius": 0.0, "Frizz": 0.006, "Sides": 3, "Braid": 0.0, "Buns": 0, "Gravity": 1.1},
+    "PHYSICS": {"Mode": 3, "Flatness": 0.55, "Density": 260, "Thickness": 0.012, "Taper": 0.9, "Curl Radius": 0.0, "Frizz": 0.0, "Sides": 5, "Braid": 0.0, "Buns": 0, "Gravity": 0.9},
 }
 
 
@@ -1067,14 +1109,25 @@ def ensure_hair_group():
     # roots
     dist = N.new("GeometryNodeDistributePointsOnFaces")
     dist.distribute_method = "RANDOM"
-    Lk.new(dele.outputs[0], dist.inputs["Mesh"])
+    scalp_sw = N.new("GeometryNodeSwitch")
+    scalp_sw.input_type = "GEOMETRY"
+    Lk.new(G["Use Input Scalp"], scalp_sw.inputs["Switch"])
+    Lk.new(dele.outputs[0], scalp_sw.inputs["False"])
+    Lk.new(G["Geometry"], scalp_sw.inputs["True"])
+    Lk.new(scalp_sw.outputs[0], dist.inputs["Mesh"])
     Lk.new(G["Seed"], dist.inputs["Seed"])
     area = math_("MULTIPLY", math_("MULTIPLY", G["Head Radius"], G["Head Radius"]), 4.2)  # ~ scalp area
     Lk.new(math_("DIVIDE", G["Density"], area), dist.inputs["Density"])
     line = N.new("GeometryNodeCurvePrimitiveLine")
     line.inputs["End"].default_value = (0, 0, 1)
+    rootpos = N.new("GeometryNodeInputPosition")
+    sroot = N.new("GeometryNodeStoreNamedAttribute")
+    sroot.data_type, sroot.domain = "FLOAT_VECTOR", "POINT"
+    sroot.inputs["Name"].default_value = "q_root"
+    Lk.new(dist.outputs["Points"], sroot.inputs["Geometry"])
+    Lk.new(rootpos.outputs[0], _sock(sroot.inputs, "Value"))
     inst = N.new("GeometryNodeInstanceOnPoints")
-    Lk.new(dist.outputs["Points"], inst.inputs["Points"])
+    Lk.new(sroot.outputs[0], inst.inputs["Points"])
     Lk.new(line.outputs[0], inst.inputs["Instance"])
     Lk.new(dist.outputs["Rotation"], inst.inputs["Rotation"])
     idx = N.new("GeometryNodeInputIndex")
@@ -1125,8 +1178,24 @@ def ensure_hair_group():
     # the unit line is scaled to strand length along its own direction: p = root + (p - root) * len
     tang = N.new("GeometryNodeInputTangent")
     nrm = N.new("GeometryNodeInputNormal")
-    grow = vmath("SCALE", tang.outputs[0], scale=math_("MULTIPLY", t, math_("SUBTRACT", slen, 1.0)))
-    grav = vmath("SCALE", (0, 0, -1), scale=math_("MULTIPLY", math_("MULTIPLY", t2, slen), G["Gravity"]))
+    # combed strand: lifts off the scalp a little, flows outward around the head, then falls.
+    # front strands are shortened into bangs so they frame the face instead of covering it.
+    rootn = N.new("GeometryNodeInputNamedAttribute")
+    rootn.data_type = "FLOAT_VECTOR"
+    rootn.inputs["Name"].default_value = "q_root"
+    rel = vmath("SUBTRACT", _sock(rootn.outputs, "Attribute"), G["Head Center"])
+    rsep = N.new("ShaderNodeSeparateXYZ")
+    Lk.new(rel, rsep.inputs[0])
+    front = math_("MINIMUM", math_("MAXIMUM", math_("DIVIDE", math_("MULTIPLY", rsep.outputs["Y"], -1.0), G["Head Radius"]), 0.0), 1.0)
+    slen = math_("MULTIPLY", slen, math_("MAXIMUM", math_("SUBTRACT", 1.0, math_("MULTIPLY", math_("POWER", front, 1.5), G["Bangs"])), 0.12))
+    hz = N.new("ShaderNodeCombineXYZ")
+    Lk.new(rsep.outputs["X"], hz.inputs["X"])
+    Lk.new(rsep.outputs["Y"], hz.inputs["Y"])
+    outh = vmath("NORMALIZE", hz.outputs[0])
+    lift = vmath("SCALE", tang.outputs[0], scale=math_("MULTIPLY", math_("MULTIPLY", math_("SQRT", t), slen), 0.1))
+    spread = vmath("SCALE", outh, scale=math_("MULTIPLY", math_("MULTIPLY", math_("MINIMUM", math_("MULTIPLY", t, 2.5), 1.0), slen), G["Volume"]))
+    grow = vmath("ADD", vmath("SCALE", tang.outputs[0], scale=math_("MULTIPLY", t, -1.0)), vmath("ADD", lift, spread))
+    grav = vmath("SCALE", (0, 0, -1), scale=math_("MULTIPLY", math_("MULTIPLY", math_("ADD", math_("MULTIPLY", t, 0.55), math_("MULTIPLY", t2, 0.45)), slen), math_("DIVIDE", G["Gravity"], 1.4)))
     sweep = vmath("SCALE", (0, 1, 0), scale=math_("MULTIPLY", math_("MULTIPLY", t, slen), G["Sweep"]))
     # curl / braid helix in the strand's normal frame
     binorm = vmath("CROSS_PRODUCT", tang.outputs[0], nrm.outputs[0])
@@ -1229,9 +1298,16 @@ def ensure_hair_group():
     prof = N.new("GeometryNodeCurvePrimitiveCircle")
     Lk.new(G["Sides"], prof.inputs["Resolution"])
     prof.inputs["Radius"].default_value = 1.0
+    flat = N.new("GeometryNodeTransform")
+    Lk.new(prof.outputs[0], flat.inputs["Geometry"])
+    fsc = N.new("ShaderNodeCombineXYZ")
+    fsc.inputs["X"].default_value = 1.0
+    Lk.new(G["Flatness"], fsc.inputs["Y"])
+    fsc.inputs["Z"].default_value = 1.0
+    Lk.new(fsc.outputs[0], flat.inputs["Scale"])
     c2m = N.new("GeometryNodeCurveToMesh")
     Lk.new(srad.outputs[0], c2m.inputs["Curve"])
-    Lk.new(prof.outputs[0], c2m.inputs["Profile Curve"])
+    Lk.new(flat.outputs[0], c2m.inputs["Profile Curve"])
     c2m.inputs["Fill Caps"].default_value = True
     # salon buns: coiled spirals on the crown
     spir = N.new("GeometryNodeCurveSpiral")
@@ -1292,7 +1368,9 @@ def ensure_hair(context, avatar):
         hair["qualia_role"] = "hair"
     head = avatar.pose.bones.get("head")
     hair.parent = avatar
-    if head is not None:
+    if hair.get("qualia_mh"):
+        pass  # the scalp mesh is skinned to the head bone and follows every morph
+    elif head is not None:
         hair.parent_type = "BONE"
         hair.parent_bone = "head"
         # bone parenting attaches at the bone TAIL in bone space: counter it so the scalp sits on the skull
@@ -1303,6 +1381,8 @@ def ensure_hair(context, avatar):
         hair.matrix_basis = tail_space.inverted() @ desired @ bone.matrix_local.to_3x3().inverted().to_4x4()
     m = hair.modifiers.get(GN_HAIR) or hair.modifiers.new(GN_HAIR, "NODES")
     m.node_group = ensure_hair_group()
+    if hair.get("qualia_mh"):
+        set_mod_input(hair, GN_HAIR, "Use Input Scalp", True)
     mat = ensure_hair_material()
     if not hair.data.materials:
         hair.data.materials.append(mat)
@@ -1328,6 +1408,12 @@ def apply_hair_params(context=None, preset=False):
     v.update({"Density": int(p.hair_density), "Thickness": float(p.hair_thickness), "Curl Radius": float(p.hair_curl), "Frizz": float(p.hair_frizz),
               "Length": float(p.hair_length), "Gravity": float(p.hair_gravity), "Stiffness": float(p.hair_stiffness), "Damping": float(p.hair_damping),
               "Seed": int(p.hair_seed), "Head Radius": 0.105})
+    if hair.get("qualia_mh") and len(hair.data.vertices):
+        cs = [vv.co for vv in hair.data.vertices]
+        xs = [c.x for c in cs]
+        v["Head Radius"] = max(0.05, (max(xs) - min(xs)) * 0.5)
+        hc = Vector((0, sum(c.y for c in cs) / len(cs), max(c.z for c in cs) - v["Head Radius"] * 1.05))
+        v["Head Center"] = hc
     if p.hair_mode == "SALON":
         v["Braid"] = 0.014 if p.salon_style == "BRAIDS" else 0.0
         v["Buns"] = 2 if p.salon_style == "BUNS" else 0
@@ -1513,6 +1599,37 @@ def ensure_skin_material():
     bsdf = node("ShaderNodeBsdfPrincipled")
     bsdf.name = "Principled BSDF"
     out = node("ShaderNodeOutputMaterial")
+    # facial colour zones (masks baked from the anatomy targets, so they follow every face shape)
+    def attr(name):
+        a = node("ShaderNodeAttribute")
+        a.attribute_name = name
+        return a.outputs["Fac"]
+    lips_m = math_("MULTIPLY", math_("POWER", attr("q_lips"), 0.6), val("lip_tint", 0.55))
+    lip_col = node("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY")
+    lip_col.inputs[0].default_value = 1.0
+    Lk.new(c, lip_col.inputs[6])
+    lip_col.inputs[7].default_value = (0.82, 0.42, 0.42, 1)
+    c = mix(math_("MINIMUM", math_("MULTIPLY", lips_m, 1.6), 1.0), c, lip_col.outputs[2])
+    c = mix(math_("MULTIPLY", attr("q_blush"), math_("MULTIPLY", val("blush", 0.25), 0.4)), c, (0.86, 0.42, 0.4, 1))
+    bmap = node("ShaderNodeMapping")
+    Lk.new(obj, bmap.inputs["Vector"])
+    bmap.inputs["Scale"].default_value = (0.35, 9.0, 9.0)
+    bnoise = node("ShaderNodeTexNoise")
+    Lk.new(bmap.outputs[0], bnoise.inputs["Vector"])
+    bnoise.inputs["Scale"].default_value = 230.0
+    bnoise.inputs["Detail"].default_value = 2.0
+    strokes = math_("GREATER_THAN", bnoise.outputs[0], 0.44)
+    brows_v = val("brows", 0.7)
+    brow_zone = math_("POWER", attr("q_brows"), 0.7)
+    brow_m = math_("MULTIPLY", math_("MULTIPLY", strokes, brow_zone), brows_v)
+    brow_rgb = node("ShaderNodeRGB")
+    brow_rgb.name = brow_rgb.label = "Q_brow_color"
+    brow_rgb.outputs[0].default_value = (0.03, 0.02, 0.02, 1)
+    c = mix(math_("MINIMUM", math_("ADD", math_("MULTIPLY", brow_m, 0.95), math_("MULTIPLY", brow_zone, math_("MULTIPLY", brows_v, 0.55))), 1.0), c, brow_rgb.outputs[0])
+    hair_rgb = node("ShaderNodeRGB")
+    hair_rgb.name = hair_rgb.label = "Q_hair_color"
+    hair_rgb.outputs[0].default_value = (0.05, 0.03, 0.08, 1)
+    c = mix(math_("MULTIPLY", math_("POWER", attr("q_scalp"), 1.5), 0.85), c, hair_rgb.outputs[0])
     Lk.new(c, bsdf.inputs["Base Color"])
     Lk.new(bump.outputs[0], bsdf.inputs["Normal"])
     Lk.new(S["chrome"], bsdf.inputs["Metallic"])
@@ -1536,6 +1653,19 @@ def ensure_skin_material():
     return mat
 
 
+HERITAGE_TONES = {"african": (0.085, 0.042, 0.026), "asian": (0.56, 0.36, 0.25), "caucasian": (0.66, 0.42, 0.33)}  # linear RGB
+
+
+def auto_skin_tone(p):
+    """Skin colour follows the heritage mix until the user picks one by hand."""
+    if not p.skin_auto:
+        return tuple(p.skin_tone)
+    w = {"african": p.h_african, "asian": p.h_asian, "caucasian": p.h_caucasian}
+    tot = sum(w.values()) or 1.0
+    # blend in log space: perceptually even steps between very light and very dark skin
+    return tuple(math.exp(sum(math.log(HERITAGE_TONES[k][i]) * w[k] / tot for k in w)) for i in range(3))
+
+
 def apply_skin_params(context=None):
     p = _props(context)
     mat = ensure_skin_material()
@@ -1546,7 +1676,20 @@ def apply_skin_params(context=None):
             n.outputs[0].default_value = float(getattr(p, "skin_" + k))
     tone = nt.nodes.get("Q_tone")
     if tone is not None:
-        tone.outputs[0].default_value = (*p.skin_tone, 1.0)
+        tone.outputs[0].default_value = (*auto_skin_tone(p), 1.0)
+    for nm, v in (("Q_lip_tint", p.lip_tint), ("Q_blush", p.blush), ("Q_brows", p.brow_density)):
+        n = nt.nodes.get(nm)
+        if n is not None:
+            n.outputs[0].default_value = float(v)
+    hn = nt.nodes.get("Q_hair_color")
+    if hn is not None:
+        hn.outputs[0].default_value = (*[max(0.0, x * 0.8) for x in p.hair_color], 1.0)
+    bn = nt.nodes.get("Q_brow_color")
+    if bn is not None:
+        bn.outputs[0].default_value = (*[x * 0.7 for x in p.hair_color], 1.0)
+    em = bpy.data.materials.get("QUALIA_Eyes")
+    if em is not None and em.node_tree.nodes.get("Q_eye_color") is not None:
+        em.node_tree.nodes["Q_eye_color"].outputs[0].default_value = (*p.eye_color, 1.0)
     ghost = p.skin_ghost > 0.001
     try:
         mat.surface_render_method = "BLENDED" if ghost else "DITHERED"
@@ -1558,17 +1701,1068 @@ def apply_skin_params(context=None):
         pass
 
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Engine A (AAA path): artist-modelled CC0 human with 1,274 live morph targets
+# ─────────────────────────────────────────────────────────────────────────────
+# Assets: MakeHuman base mesh, targets, skeleton and weights (CC0 1.0), packed by
+# tools/build_human_assets.py into qualia_human.npz. Everything below (loader,
+# macro blending, morph engine, rig fitting, sculpt tool, shaders) is QUALIA code.
+
+HUMAN_ASSET = "qualia_human.npz"
+_HA = {"obj": None, "path": None}
+_upd = {"refit_pending": False, "last_weights": None}
+
+
+def human_asset_path():
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands = [os.path.join(here, HUMAN_ASSET), os.path.join(here, "blender_assets", HUMAN_ASSET), os.path.join(os.path.dirname(here), "blender_assets", HUMAN_ASSET)]
+    if os.environ.get("QUALIA_HOME"):
+        cands.insert(0, os.path.join(os.environ["QUALIA_HOME"], "blender_assets", HUMAN_ASSET))
+    for c in cands:
+        if os.path.exists(c):
+            return c
+    return None
+
+
+class HumanAssets:
+    def __init__(self, path):
+        import numpy as np
+        self.np = np
+        z = np.load(path, allow_pickle=False)
+        self.meta = json.loads(bytes(z["meta"]).decode("utf-8"))
+        self.co = z["co"].astype(np.float32)
+        self.used = z["used"].astype(np.int64)
+        self.loop_start = z["loop_start"].astype(np.int64)
+        self.loops = z["loops"].astype(np.int64)
+        self.loop_uv = z["loop_uv"]
+        self.face_part = z["face_part"].astype(np.int64)
+        self.t_off = z["t_off"].astype(np.int64)
+        self.t_idx = z["t_idx"]
+        self.t_vec = z["t_vec"]
+        self.w_bone, self.w_vert, self.w_val = z["w_bone"].astype(np.int64), z["w_vert"].astype(np.int64), z["w_val"]
+        self.scale = float(self.meta["delta_scale"])
+        self.names = self.meta["targets"]
+        self.index = {n: i for i, n in enumerate(self.names)}
+        self.by_base = {}
+        for n in self.names:
+            if not n.startswith(("macrodetails", "expression", "breast/female", "breast/male")):
+                self.by_base.setdefault(n.split("/")[-1], n)
+        self._cache = {}
+        self.parts = self.meta["parts"]
+        nf = len(self.loop_start)
+        self.loop_total = np.diff(np.append(self.loop_start, len(self.loops)))
+        # split faces into the body object (skin/eyes/teeth/lashes) and the scalp emitter
+        self.objects = {}
+        self.index = {n: i for i, n in enumerate(self.names)}
+        hairline = self._hairline_faces()
+        for key, parts in (("body", (0, 1, 2, 3)), ("scalp", (4,))):
+            fsel = np.isin(self.face_part, parts)
+            if key == "scalp":
+                fsel &= hairline
+            lsel = np.repeat(fsel, self.loop_total)
+            lverts = self.loops[lsel]
+            uniq, inv = np.unique(lverts, return_inverse=True)
+            self.objects[key] = {
+                "faces": np.nonzero(fsel)[0], "loops": inv.astype(np.int64), "uv": self.loop_uv[lsel], "totals": self.loop_total[fsel],
+                "verts_in_used": uniq, "verts_full": self.used[uniq], "face_part": self.face_part[fsel],
+            }
+        self.full_to_used = -np.ones(len(self.co), np.int64)
+        self.full_to_used[self.used] = np.arange(len(self.used))
+        self.joints = {k: np.array(v, np.int64) for k, v in self.meta["skeleton"]["joints"].items()}
+        self.bones = self.meta["skeleton"]["bones"]
+        self.bone_names = self.meta["bone_names"]
+
+    def _hairline_faces(self):
+        """Hair-helper faces that lie on the real scalp: above the brows, or behind the ears."""
+        np = self.np
+        lc = self.loop_start
+        cent = np.add.reduceat(self.co[self.used[self.loops]], lc, axis=0) / self.loop_total[:, None]
+
+        def region(name):
+            i = self.index.get(name)
+            if i is None:
+                return None
+            idx = self.t_idx[self.t_off[i]:self.t_off[i + 1]].astype(np.int64)
+            return self.co[idx].mean(axis=0) if len(idx) else None
+        brow = region("eyebrows/eyebrows-trans-up")
+        ear = region("ears/l-ear-scale-incr")
+        keep = np.ones(len(cent), bool)
+        if brow is not None and ear is not None:
+            # natural hairline: ~5.5 cm above the brows at the centre, receding at the temples
+            temple = np.clip((np.abs(cent[:, 0]) - 0.02) / 0.05, 0, 1)
+            above_brow = cent[:, 2] > brow[2] + 0.052 - 0.012 * temple
+            back_sides = (cent[:, 1] > ear[1] - 0.012) & (cent[:, 2] > ear[2] - 0.02)
+            keep = above_brow | back_sides
+        return keep
+
+    def has(self, name):
+        return name in self.index
+
+    def delta(self, name):
+        c = self._cache.get(name)
+        if c is None:
+            i = self.index[name]
+            a, b = self.t_off[i], self.t_off[i + 1]
+            c = (self.t_idx[a:b].astype(self.np.int64), self.t_vec[a:b].astype(self.np.float32) * self.scale)
+            self._cache[name] = c
+        return c
+
+    def resolve(self, base):
+        return self.by_base.get(base)
+
+
+def human_assets():
+    if _HA["obj"] is None:
+        path = human_asset_path()
+        if path is None:
+            return None
+        _HA["obj"], _HA["path"] = HumanAssets(path), path
+    return _HA["obj"]
+
+
+# ── macro variables (multilinear blend between the sampled body grid) ─────────
+
+def _tri(v, a, b, c):
+    """Weights for three samples placed at 0, 0.5, 1."""
+    v = max(0.0, min(1.0, v))
+    if v < 0.5:
+        return {a: 1 - v / 0.5, b: v / 0.5}
+    return {b: 1 - (v - 0.5) / 0.5, c: (v - 0.5) / 0.5}
+
+
+def _age(v):
+    v = max(0.0, min(1.0, v))
+    pts = [(0.0, "baby"), (0.1875, "child"), (0.5, "young"), (1.0, "old")]
+    for (x0, n0), (x1, n1) in zip(pts, pts[1:]):
+        if v <= x1:
+            t = (v - x0) / (x1 - x0)
+            return {n0: 1 - t, n1: t}
+    return {"old": 1.0}
+
+
+def macro_weights(A, p):
+    W = {}
+
+    def add(name, w):
+        if w > 1e-4 and A.has(name):
+            W[name] = W.get(name, 0.0) + w
+
+    g = {"female": 1 - p.h_gender, "male": p.h_gender}
+    ag = _age(p.h_age)
+    mu = _tri(p.h_muscle, "minmuscle", "averagemuscle", "maxmuscle")
+    we = _tri(p.h_weight, "minweight", "averageweight", "maxweight")
+    races = {"african": p.h_african, "asian": p.h_asian, "caucasian": p.h_caucasian}
+    tot = sum(races.values()) or 1.0
+    races = {k: v / tot for k, v in races.items()}
+    cup = _tri(p.h_cup, "mincup", "averagecup", "maxcup")
+    firm = _tri(p.h_firmness, "minfirmness", "averagefirmness", "maxfirmness")
+    hgt = p.h_height
+    for G, gw in g.items():
+        if gw < 1e-4:
+            continue
+        for A_, aw in ag.items():
+            if aw < 1e-4:
+                continue
+            for R, rw in races.items():
+                add(f"macrodetails/{R}-{G}-{A_}", gw * aw * rw)
+            for M, mw in mu.items():
+                for Wt, ww in we.items():
+                    base = gw * aw * mw * ww
+                    if base < 1e-4:
+                        continue
+                    add(f"macrodetails/universal-{G}-{A_}-{M}-{Wt}", base)
+                    if hgt < 0.5:
+                        add(f"macrodetails/height/{G}-{A_}-{M}-{Wt}-minheight", base * (0.5 - hgt) * 2)
+                    else:
+                        add(f"macrodetails/height/{G}-{A_}-{M}-{Wt}-maxheight", base * (hgt - 0.5) * 2)
+                    if p.h_proportions >= 0.5:
+                        add(f"macrodetails/proportions/{G}-{A_}-{M}-{Wt}-idealproportions", base * (p.h_proportions - 0.5) * 2)
+                    else:
+                        add(f"macrodetails/proportions/{G}-{A_}-{M}-{Wt}-uncommonproportions", base * (0.5 - p.h_proportions) * 2)
+                    if G == "female":
+                        for C, cw in cup.items():
+                            for F, fw in firm.items():
+                                if C == "averagecup" and F == "averagefirmness":
+                                    continue
+                                add(f"breast/{G}-{A_}-{M}-{Wt}-{C}-{F}", base * cw * fw)
+    return W, races
+
+
+# ── detail sliders ────────────────────────────────────────────────────────────
+
+CATEGORY_ORDER = ["Body Shape", "Torso", "Breast", "Hips & Legs", "Arms & Hands", "Head", "Forehead", "Eyebrows", "Eyes", "Nose", "Mouth",
+                  "Ears", "Chin & Jaw", "Cheeks", "Neck", "Asymmetry", "Expression"]
+FACE_CATEGORIES = {"Head", "Forehead", "Eyebrows", "Eyes", "Nose", "Mouth", "Ears", "Chin & Jaw", "Cheeks", "Asymmetry", "Expression"}
+_WORDS = {"trans": "position", "scale": "size", "horiz": "width", "vert": "height", "depth": "depth", "circ": "girth", "dist": "spacing",
+          "incr": "more", "decr": "less", "l": "left", "r": "right", "ext": "outer", "fwd": "forward", "elvs": "", "fem": "female", "man": "male"}
+
+
+def _pretty(base, lo=None, hi=None):
+    parts = [w for w in base.replace("measure-", "").split("-") if w]
+    words = [_WORDS.get(w, w) for w in parts]
+    lab = " ".join(w for w in words if w).strip().capitalize()
+    if lo and hi:
+        lab += f"  ({_WORDS.get(lo, lo)} ↔ {_WORDS.get(hi, hi)})"
+    return lab
+
+
+def _category(group, base):
+    if group == "armslegs" or group == "measure":
+        if any(k in base for k in ("hand", "finger", "arm", "wrist", "shoulder")):
+            return "Arms & Hands"
+        if any(k in base for k in ("bust", "underbust", "waist", "frontchest", "neck")):
+            return "Torso" if "neck" not in base else "Neck"
+        return "Hips & Legs"
+    return {"torso": "Torso", "stomach": "Torso", "breast": "Breast", "hip": "Hips & Legs", "buttocks": "Hips & Legs", "pelvis": "Hips & Legs",
+            "head": "Head", "forehead": "Forehead", "eyebrows": "Eyebrows", "eyes": "Eyes", "nose": "Nose", "mouth": "Mouth", "ears": "Ears",
+            "chin": "Chin & Jaw", "cheek": "Cheeks", "neck": "Neck", "bodyshapes": "Body Shape", "asym": "Asymmetry"}.get(group, group.title())
+
+
+def slider_specs(A):
+    """[(key, label, category, lo_target, hi_target)] - bipolar when lo_target is set."""
+    out, seen = [], set()
+    groups = list(A.meta["modifiers"]) + list(A.meta["measurements"])
+    for g in groups:
+        grp = g["group"]
+        if grp.startswith("macrodetails") or grp == "genitals":
+            continue
+        for m in g["modifiers"]:
+            t = m.get("target")
+            if not t:
+                continue
+            if m.get("min") and m.get("max"):
+                lo, hi = A.resolve(f"{t}-{m['min']}"), A.resolve(f"{t}-{m['max']}")
+                key = f"{t}|{m['min']}|{m['max']}"
+                if (lo or hi) and key not in seen:
+                    seen.add(key)
+                    out.append((key, _pretty(t, m["min"], m["max"]), _category(grp, t), lo or "", hi or ""))
+            else:
+                hi = A.resolve(t)
+                if hi and t not in seen:
+                    seen.add(t)
+                    out.append((t, _pretty(t), _category(grp, t), "", hi))
+    for n in A.names:
+        grp, base = n.split("/")[0], n.split("/")[-1]
+        if grp in ("bodyshapes", "asym") and base not in seen:
+            seen.add(base)
+            out.append((base, _pretty(base), _category(grp, base), "", n))
+    for n in A.names:
+        if n.startswith("expression/units/caucasian/"):
+            base = n.split("/")[-1]
+            key = "expr:" + base
+            if key not in seen:
+                seen.add(key)
+                out.append((key, _pretty(base), "Expression", "", "expr:" + base))
+    return out
+
+
+def _mirror_key(key):
+    for a, b in (("l-", "r-"), ("r-", "l-")):
+        if key.startswith(a):
+            return b + key[2:]
+    for a, b in (("-l|", "-r|"), ("-r|", "-l|"), ("-left-", "-right-"), ("-right-", "-left-")):
+        if a in key:
+            return key.replace(a, b)
+    if key.endswith("-l"):
+        return key[:-2] + "-r"
+    if key.endswith("-r"):
+        return key[:-2] + "-l"
+    return None
+
+
+def ensure_morph_items(p, A):
+    if len(p.morphs) and p.morphs[0].key and p.get("qualia_morph_version") == 2:
+        return
+    _busy["lock"] = True
+    try:
+        p.morphs.clear()
+        for key, label, cat, lo, hi in slider_specs(A):
+            it = p.morphs.add()
+            it.key, it.label, it.category, it.lo, it.hi = key, label, cat, lo, hi
+            it.bipolar = bool(lo)
+        p["qualia_morph_version"] = 2
+    finally:
+        _busy["lock"] = False
+
+
+def detail_weights(A, p, races):
+    W = {}
+
+    def add(name, w):
+        if w > 1e-4 and name:
+            W[name] = W.get(name, 0.0) + w
+
+    for it in p.morphs:
+        v = it.value if it.bipolar else it.uvalue
+        if abs(v) < 1e-4:
+            continue
+        if it.hi.startswith("expr:"):
+            unit = it.hi[5:]
+            for R, rw in races.items():
+                n = f"expression/units/{R}/{unit}"
+                if A.has(n):
+                    add(n, v * rw)
+        elif v > 0:
+            add(it.hi, v)
+        else:
+            add(it.lo, -v)
+    # legacy dashboard / bridge sliders map onto real anatomy targets
+    leg = {"measure-waist-circ": p.waist, "measure-hips-circ": p.hips * 0.8, "hip-scale-horiz": p.hips * 0.5, "measure-thigh-circ": p.thigh_mass * 2 - 0.4}
+    for base, v in leg.items():
+        if abs(v) > 1e-3:
+            add(A.resolve(base + ("-incr" if v > 0 else "-decr")), abs(v))
+    return W
+
+
+def compute_human_coords(A, p):
+    np = A.np
+    W, races = macro_weights(A, p)
+    W.update({k: W.get(k, 0.0) + v for k, v in detail_weights(A, p, races).items()})
+    co = A.co.copy()
+    for name, w in W.items():
+        idx, d = A.delta(name)
+        co[idx] += w * d
+    co[:, 2] -= co[A.objects["body"]["verts_full"], 2].min()  # feet on the floor for every body shape
+    return co, W
+
+
+# ── objects ───────────────────────────────────────────────────────────────────
+
+def _mask_from_targets(A, names, power=1.0):
+    np = A.np
+    m = np.zeros(len(A.co), np.float32)
+    for n in names:
+        if n and A.has(n):
+            idx, d = A.delta(n)
+            m[idx] = np.maximum(m[idx], np.linalg.norm(d, axis=1))
+    if m.max() > 0:
+        m /= m.max()
+    return np.clip(m, 0, 1) ** power
+
+
+def _face_detail_attributes(A, mesh, vco, eye_verts, co_full):
+    """Brow arcs, eyelash strands and the scalp under the hair, as mesh attributes the shaders read."""
+    import numpy as np
+    from mathutils.kdtree import KDTree
+    n = len(vco)
+    brows = np.zeros(n, np.float32)
+    lash_t = np.zeros(n, np.float32)
+    lash_a = np.zeros(n, np.float32)
+    lash_loops = np.repeat(A.objects["body"]["face_part"] == 3, A.objects["body"]["totals"])
+    lash_verts = np.unique(A.objects["body"]["loops"][lash_loops])
+    skin_loops = np.repeat(A.objects["body"]["face_part"] == 0, A.objects["body"]["totals"])
+    skin_verts = np.unique(A.objects["body"]["loops"][skin_loops])
+    for side in (1, -1):
+        ev = eye_verts[(vco[eye_verts, 0] * side) > 0]
+        if not len(ev):
+            continue
+        c = vco[ev].mean(axis=0)
+        r = float(np.linalg.norm(vco[ev] - c, axis=1).max())
+        sv = skin_verts
+        # lashes: distance from the lid edge (0 root .. 1 tip) and angle around the eye
+        lv = lash_verts[(vco[lash_verts, 0] * side) > 0]
+        if len(lv):
+            kd = KDTree(len(sv))
+            for i, vi in enumerate(sv):
+                kd.insert(vco[vi], i)
+            kd.balance()
+            d = np.array([kd.find(vco[vi])[2] for vi in lv], np.float32)
+            lash_t[lv] = np.clip(d / max(1e-5, float(d.max())), 0, 1)
+            rel = vco[lv] - c
+            lash_a[lv] = np.arctan2(rel[:, 2], rel[:, 0] * side)
+    # brows: the brow-ridge region of the anatomy (peak of the brow-forward target), tapering outward
+    ridge = _mask_from_targets(A, [A.resolve("eyebrows-trans-forward")], 1.0)[A.objects["body"]["verts_full"]]
+    xs = np.abs(vco[:, 0])
+    brows = np.clip((ridge - 0.3) / 0.35, 0, 1) ** 0.8 * (1 - 0.65 * np.clip((xs - 0.03) / 0.026, 0, 1)) * (xs > 0.008)
+    brows[np.setdiff1d(np.arange(n), skin_verts)] = 0
+    # scalp: skin within 1.5 cm of the hair emitter gets the hair colour underneath the strands
+    scalp = np.zeros(n, np.float32)
+    ssel = A.objects["scalp"]["verts_full"]
+    if len(ssel):
+        kd = KDTree(len(ssel))
+        for i, vi in enumerate(ssel):
+            kd.insert(co_full[vi], i)
+        kd.balance()
+        for vi in skin_verts:
+            if vco[vi, 2] > co_full[ssel, 2].min() - 0.01:
+                d = kd.find(vco[vi])[2]
+                scalp[vi] = max(0.0, 1.0 - d / 0.012)
+    for name, arr in (("q_brows", brows), ("q_lash_t", lash_t), ("q_lash_a", lash_a), ("q_scalp", scalp)):
+        a = mesh.attributes.get(name) or mesh.attributes.new(name, "FLOAT", "POINT")
+        a.data.foreach_set("value", arr)
+
+
+def _make_mesh(A, key, name):
+    np = A.np
+    o = A.objects[key]
+    mesh = bpy.data.meshes.new(name)
+    nv = len(o["verts_in_used"])
+    nl, nf = len(o["loops"]), len(o["totals"])
+    mesh.vertices.add(nv)
+    mesh.vertices.foreach_set("co", A.co[o["verts_full"]].ravel())
+    mesh.loops.add(nl)
+    mesh.loops.foreach_set("vertex_index", o["loops"])
+    mesh.polygons.add(nf)
+    starts = np.concatenate([[0], np.cumsum(o["totals"])[:-1]])
+    mesh.polygons.foreach_set("loop_start", starts)
+    mesh.update(calc_edges=True)
+    mesh.validate(verbose=False)
+    uvl = mesh.uv_layers.new(name="UVMap")
+    uvl.data.foreach_set("uv", o["uv"].ravel())
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mesh.polygons))
+    return mesh
+
+
+def _write_coords(A, co):
+    av = find_avatar("human")
+    if av is None:
+        return
+    for role, key in (("body", "body"), ("hair", "scalp")):
+        ob = child_by_role(av, role)
+        if ob is None or ob.type != "MESH" or ob.get("qualia_mh") != key:
+            continue
+        sel = A.objects[key]["verts_full"]
+        if len(ob.data.vertices) != len(sel):
+            continue
+        ob.data.vertices.foreach_set("co", co[sel].ravel())
+        ob.data.update()
+        ob.update_tag()
+
+
+def joint_positions(A, co):
+    return {k: co[v].mean(axis=0) for k, v in A.joints.items()}
+
+
+def fit_skeleton(context, av, A, co):
+    """Re-place all 163 bones on the morphed body (rest pose)."""
+    np = A.np
+    J = joint_positions(A, co)
+    planes = A.meta["skeleton"]["planes"]
+    view = context.view_layer
+    prev_active = view.objects.active
+    prev_mode = prev_active.mode if prev_active else "OBJECT"
+    if prev_active and prev_mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    hidden = av.hide_get()
+    av.hide_set(False)
+    view.objects.active = av
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = av.data.edit_bones
+    fresh = len(eb) == 0
+    made = {}
+    for name in A.bone_names:
+        b = A.bones[name]
+        e = eb.get(name) or eb.new(name)
+        h, t = Vector(J[b["head"]]), Vector(J[b["tail"]])
+        if (t - h).length < 1e-4:
+            t = h + Vector((0, 0, 0.01))
+        e.head, e.tail = h, t
+        made[name] = e
+    for name in A.bone_names:
+        b = A.bones[name]
+        e = made[name]
+        if fresh and b["parent"]:
+            e.parent = made[b["parent"]]
+            e.use_connect = False
+        pl = planes.get(b.get("rotation_plane") or "")
+        if pl and all(q in J for q in pl):
+            p0, p1, p2 = (Vector(J[q]) for q in pl)
+            n = (p1 - p0).cross(p2 - p0)
+            if n.length > 1e-8:
+                n.normalize()
+                e.align_roll(-n if name.endswith(".R") else n)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for pb in av.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+    av.hide_set(hidden)
+    if prev_active and prev_active.name in bpy.data.objects:
+        view.objects.active = prev_active
+        if prev_mode not in ("OBJECT", "EDIT"):
+            try:
+                bpy.ops.object.mode_set(mode=prev_mode)
+            except Exception:
+                pass
+
+
+def build_mh_human(context):
+    """Spawn (or rebuild) the AAA human avatar from the CC0 asset pack."""
+    import numpy as np
+    A = human_assets()
+    if A is None:
+        return None
+    p = _props(context)
+    ensure_morph_items(p, A)
+    col = _collection(context)
+    old = find_avatar("human", context)
+    if old is not None:  # full rebuild keeps the user's sliders, wardrobe is re-attached by the caller
+        for c in list(old.children):
+            if c.get("qualia_role") in ("body", "cage", "hair", "prosthetics", "game_mesh"):
+                bpy.data.objects.remove(c, do_unlink=True)
+        arm_data = old.data
+        bpy.data.objects.remove(old, do_unlink=True)
+        if arm_data.users == 0:
+            bpy.data.armatures.remove(arm_data)
+    if context.view_layer.objects.active and context.view_layer.objects.active.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    arm = bpy.data.objects.new("QUALIA_Human", bpy.data.armatures.new("QUALIA_Human_Rig"))
+    col.objects.link(arm)
+    arm["qualia_role"], arm["qualia_kind"], arm["qualia_mh"] = "avatar", "human", 1
+    arm.show_in_front = True
+    arm.data.display_type = "OCTAHEDRAL"
+    arm.data.show_axes = False
+    co, W = compute_human_coords(A, p)
+    fit_skeleton(context, arm, A, co)
+    # body
+    mesh = _make_mesh(A, "body", "QUALIA_Human_BodyMesh")
+    body = bpy.data.objects.new("QUALIA_Human_Body", mesh)
+    col.objects.link(body)
+    body.parent = arm
+    body["qualia_role"], body["qualia_mh"] = "body", "body"
+    sel = A.objects["body"]["verts_full"]
+    mesh.vertices.foreach_set("co", co[sel].ravel())
+    mesh.polygons.foreach_set("material_index", A.objects["body"]["face_part"])
+    # skin masks + eye directions as point attributes
+    for nm, names, pw in (("q_lips", [A.resolve("mouth-upperlip-volume-incr"), A.resolve("mouth-lowerlip-volume-incr")], 0.7),
+                          ("q_blush", [A.resolve("l-cheek-volume-incr"), A.resolve("r-cheek-volume-incr")], 1.0)):
+        at = mesh.attributes.new(nm, "FLOAT", "POINT")
+        at.data.foreach_set("value", _mask_from_targets(A, names, pw)[sel])
+    eye_dir = np.zeros((len(sel), 3), np.float32)
+    epart = A.objects["body"]["face_part"]
+    loops_v = A.objects["body"]["loops"]
+    eye_loops = np.repeat(epart == 1, A.objects["body"]["totals"])
+    eye_verts = np.unique(loops_v[eye_loops])
+    vco = co[sel]
+    for side in (1, -1):
+        vs = eye_verts[(vco[eye_verts, 0] * side) > 0]
+        if len(vs):
+            c = vco[vs].mean(axis=0)
+            d = vco[vs] - c
+            eye_dir[vs] = d / (np.linalg.norm(d, axis=1, keepdims=True) + 1e-9)
+    at = mesh.attributes.new("q_eye_dir", "FLOAT_VECTOR", "POINT")
+    at.data.foreach_set("vector", eye_dir.ravel())
+    _face_detail_attributes(A, mesh, vco, eye_verts, co)
+    at = mesh.attributes.new("q_prosthetic", "FLOAT", "POINT")
+    at.data.foreach_set("value", [0.0] * len(sel))
+    # skin weights
+    vmap = -np.ones(len(A.co), np.int64)
+    vmap[sel] = np.arange(len(sel))
+    used_to_body = vmap[A.used]
+    for bi, bname in enumerate(A.bone_names):
+        body.vertex_groups.new(name=bname)
+    wb = A.w_bone
+    wv = used_to_body[A.w_vert]
+    ok = wv >= 0
+    for bi in np.unique(wb[ok]):
+        m = ok & (wb == bi)
+        vg = body.vertex_groups[A.bone_names[bi]]
+        vals = np.round(A.w_val[m], 3)
+        verts = wv[m]
+        for val in np.unique(vals):
+            vg.add(verts[vals == val].tolist(), float(val), "REPLACE")
+    # materials: skin, eyes, teeth, lashes
+    for mat in (ensure_skin_material(), ensure_eye_material(), ensure_teeth_material(), ensure_lash_material()):
+        mesh.materials.append(mat)
+    am = body.modifiers.new("QUALIA_Armature", "ARMATURE")
+    am.object = arm
+    mk = body.modifiers.new("QUALIA_LimbMask", "MASK")
+    mk.vertex_group = "q_hide"
+    mk.invert_vertex_group = True
+    body.vertex_groups.new(name="q_hide")
+    sub = body.modifiers.new("QUALIA_Subdivision", "SUBSURF")
+    sub.levels, sub.render_levels = 1, 2
+    # cage: same mesh data, no subdivision, for garment binding and the sculpt ray-cast
+    cage = bpy.data.objects.new("QUALIA_Human_Cage", mesh)
+    col.objects.link(cage)
+    cage.parent = arm
+    cage["qualia_role"], cage["qualia_mh"] = "cage", "body"
+    cage.modifiers.new("QUALIA_Armature", "ARMATURE").object = arm
+    cm = cage.modifiers.new("QUALIA_LimbMask", "MASK")
+    cm.vertex_group, cm.invert_vertex_group = "q_hide", True
+    cage.hide_render = True
+    cage.display_type = "WIRE"
+    cage.hide_set(True)
+    # scalp (hair emitter)
+    smesh = _make_mesh(A, "scalp", "QUALIA_ScalpMesh")
+    ssel = A.objects["scalp"]["verts_full"]
+    smesh.vertices.foreach_set("co", co[ssel].ravel())
+    scalp = bpy.data.objects.new("QUALIA_Hair", smesh)
+    col.objects.link(scalp)
+    scalp.parent = arm
+    scalp["qualia_role"], scalp["qualia_mh"] = "hair", "scalp"
+    hv = scalp.vertex_groups.new(name="head")
+    hv.add(list(range(len(smesh.vertices))), 1.0, "REPLACE")
+    scalp.modifiers.new("QUALIA_Armature", "ARMATURE").object = arm
+    _upd["last_weights"] = W
+    update_limbs(context)
+    return arm
+
+
+def apply_mh_morphs(context=None, refit="debounce"):
+    context = context or bpy.context
+    A = human_assets()
+    av = find_avatar("human", context)
+    if A is None or av is None or not av.get("qualia_mh"):
+        return False
+    p = _props(context)
+    co, W = compute_human_coords(A, p)
+    _write_coords(A, co)
+    _upd["last_weights"] = W
+    _upd["co"] = co
+    if refit == "now":
+        fit_skeleton(context, av, A, co)
+        update_limbs(context)
+    elif refit == "debounce":
+        _upd["refit_pending"] = True
+        if not bpy.app.timers.is_registered(_refit_timer):
+            bpy.app.timers.register(_refit_timer, first_interval=0.35)
+    av["qualia_height_m"] = round(float(co[A.objects["body"]["verts_full"], 2].max() - co[A.objects["body"]["verts_full"], 2].min()), 3)
+    return True
+
+
+def _refit_timer():
+    if not _upd.get("refit_pending"):
+        return None
+    _upd["refit_pending"] = False
+    try:
+        av = find_avatar("human")
+        A = human_assets()
+        if av is not None and A is not None and _upd.get("co") is not None:
+            fit_skeleton(bpy.context, av, A, _upd["co"])
+            update_limbs(bpy.context)
+    except Exception as e:
+        print("[QUALIA] skeleton refit deferred:", e)
+        _upd["refit_pending"] = True
+        return 0.5
+    return None
+
+
+LIMB_BONES = {
+    "arm_l": ["lowerarm01.L", "lowerarm02.L", "wrist.L", "metacarpal1.L", "metacarpal2.L", "metacarpal3.L", "metacarpal4.L"] + [f"finger{i}-{j}.L" for i in range(1, 6) for j in range(1, 4)],
+    "leg_l": ["lowerleg01.L", "lowerleg02.L", "foot.L"] + [f"toe{i}-{j}.L" for i in range(1, 6) for j in range(1, 4)],
+}
+LIMB_BONES["arm_r"] = [b.replace(".L", ".R") for b in LIMB_BONES["arm_l"]]
+LIMB_BONES["leg_r"] = [b.replace(".L", ".R") for b in LIMB_BONES["leg_l"]]
+
+
+def update_limbs(context=None):
+    """Amputee / prosthetic limbs on the AAA body: hide the limb below the elbow/knee by weight,
+    then add a rigidly-skinned stump cap or a machined prosthetic on the same bones."""
+    context = context or bpy.context
+    p = _props(context)
+    av = find_avatar("human", context)
+    body = child_by_role(av, "body")
+    if av is None or body is None or not av.get("qualia_mh"):
+        return
+    vg = body.vertex_groups.get("q_hide")
+    nverts = len(body.data.vertices)
+    vg.remove(list(range(nverts)))
+    hide = set()
+    modes = {k: getattr(p, k) for k in ("arm_l", "arm_r", "leg_l", "leg_r")}
+    gi = {g.index: g.name for g in body.vertex_groups}
+    want = {k: set(LIMB_BONES[k]) for k, m in modes.items() if m != "NATURAL"}
+    if want:
+        allb = set().union(*want.values())
+        for v in body.data.vertices:
+            s = sum(g.weight for g in v.groups if gi.get(g.group) in allb)
+            if s > 0.5:
+                hide.add(v.index)
+    if hide:
+        vg.add(sorted(hide), 1.0, "REPLACE")
+    old = child_by_role(av, "prosthetics")
+    if old is not None:
+        bpy.data.objects.remove(old, do_unlink=True)
+    if not want:
+        return
+    mb = MeshBuilder()
+    bones = av.data.bones
+    for limb, mode in modes.items():
+        if mode == "NATURAL":
+            continue
+        is_arm = limb.startswith("arm")
+        s = ".L" if limb.endswith("_l") else ".R"
+        upper = bones.get(("upperarm02" if is_arm else "upperleg02") + s)
+        lower1 = bones.get(("lowerarm01" if is_arm else "lowerleg01") + s)
+        lower2 = bones.get(("lowerarm02" if is_arm else "lowerleg02") + s)
+        end = bones.get(("wrist" if is_arm else "foot") + s)
+        if not (upper and lower1 and lower2 and end):
+            continue
+        r = 0.035 if is_arm else 0.05
+        if mode == "AMPUTEE":
+            mb.ellipsoid(lower1.head_local, (r * 1.05, r * 1.05, r * 1.15), [(upper.name, 1.0)], segs=16, rings=8)
+        else:
+            mb.ellipsoid(lower1.head_local, (r * 0.9,) * 3, [(lower1.name, 1.0)], pros=True, segs=16, rings=8)
+            mb.capsule(lower1.head_local, lower2.tail_local, r * 0.55, r * 0.42, lower1.name, None, pros=True, segs=12, blend=False)
+            mb.capsule(lower1.head_local + (lower2.tail_local - lower1.head_local) * 0.2, lower1.head_local + (lower2.tail_local - lower1.head_local) * 0.55,
+                       r * 0.75, r * 0.6, lower1.name, None, pros=True, segs=12, blend=False)
+            if is_arm:
+                mb.capsule(end.head_local, end.tail_local + (end.tail_local - end.head_local) * 0.6, r * 0.6, r * 0.35, end.name, None, pros=True, segs=10, blend=False, sy=0.45)
+            else:
+                mb.capsule(end.head_local, end.tail_local + (end.tail_local - end.head_local) * 0.2, r * 0.5, r * 0.4, end.name, None, pros=True, segs=10, blend=False, sy=0.5)
+    if not mb.verts:
+        return
+    mesh = bpy.data.meshes.new("QUALIA_Prosthetics")
+    mesh.from_pydata(mb.verts, [], mb.faces)
+    mesh.polygons.foreach_set("use_smooth", [True] * len(mb.faces))
+    mesh.materials.append(ensure_skin_material())
+    mesh.materials.append(ensure_prosthetic_material())
+    mesh.polygons.foreach_set("material_index", mb.face_mat)
+    ob = bpy.data.objects.new("QUALIA_Prosthetics", mesh)
+    _collection(context).objects.link(ob)
+    ob.parent = av
+    ob["qualia_role"] = "prosthetics"
+    groups = {}
+    for vi, ws in enumerate(mb.weights):
+        for bn, w in ws:
+            groups.setdefault(bn, []).append(vi)
+    for bn, vs in groups.items():
+        ob.vertex_groups.new(name=bn).add(vs, 1.0, "REPLACE")
+    ob.modifiers.new("QUALIA_Armature", "ARMATURE").object = av
+    sub = ob.modifiers.new("QUALIA_Subdivision", "SUBSURF")
+    sub.levels, sub.render_levels = 1, 2
+
+
+# ── extra materials for the AAA head ──────────────────────────────────────────
+
+def _simple_mat(name, version_key="qualia_version"):
+    mat = bpy.data.materials.get(name)
+    if mat is not None and mat.get(version_key) == GN_VERSION:
+        return mat, False
+    if mat is None:
+        mat = bpy.data.materials.new(name)
+    mat[version_key] = GN_VERSION
+    mat.use_nodes = True
+    mat.node_tree.nodes.clear()
+    return mat, True
+
+
+def ensure_eye_material():
+    mat, fresh = _simple_mat("QUALIA_Eyes")
+    if not fresh:
+        return mat
+    N, L = mat.node_tree.nodes, mat.node_tree.links
+    attr = N.new("ShaderNodeAttribute")
+    attr.attribute_name = "q_eye_dir"
+    sep = N.new("ShaderNodeSeparateXYZ")
+    L.new(attr.outputs["Vector"], sep.inputs[0])
+    fwd = N.new("ShaderNodeMath")
+    fwd.operation = "MULTIPLY"
+    fwd.inputs[1].default_value = -1.0
+    L.new(sep.outputs["Y"], fwd.inputs[0])
+    def ramp(stops, inp):
+        r = N.new("ShaderNodeValToRGB")
+        cr = r.color_ramp
+        cr.interpolation = "EASE"
+        for i, (pos, col) in enumerate(stops):
+            el = cr.elements[i] if i < 2 else cr.elements.new(pos)
+            el.position, el.color = pos, col
+        L.new(inp, r.inputs[0])
+        return r.outputs[0]
+    iris_col = N.new("ShaderNodeRGB")
+    iris_col.name = iris_col.label = "Q_eye_color"
+    iris_col.outputs[0].default_value = (0.18, 0.32, 0.12, 1.0)
+    # radial fibres in the iris
+    vor = N.new("ShaderNodeTexNoise")
+    vor.inputs["Scale"].default_value = 45.0
+    vor.inputs["Detail"].default_value = 6.0
+    L.new(attr.outputs["Vector"], vor.inputs["Vector"])
+    fib = N.new("ShaderNodeMix")
+    fib.data_type = "RGBA"
+    fib.blend_type = "MULTIPLY"
+    fib.inputs[0].default_value = 0.6
+    L.new(iris_col.outputs[0], fib.inputs[6])
+    L.new(vor.outputs["Color"], fib.inputs[7])
+    # bands: sclera -> limbal ring -> iris -> pupil (forward component of the eye direction)
+    band = ramp([(0.0, (0.93, 0.9, 0.88, 1)), (0.86, (0.92, 0.88, 0.86, 1)), (0.885, (0.03, 0.03, 0.035, 1)), (0.9, (1, 1, 1, 1)), (0.968, (1, 1, 1, 1)), (0.975, (0.0, 0.0, 0.0, 1))], fwd.outputs[0])
+    is_iris = ramp([(0.0, (0, 0, 0, 1)), (0.888, (0, 0, 0, 1)), (0.9, (1, 1, 1, 1))], fwd.outputs[0])
+    mx = N.new("ShaderNodeMix")
+    mx.data_type = "RGBA"
+    L.new(is_iris, mx.inputs[0])
+    L.new(band, mx.inputs[6])
+    mul = N.new("ShaderNodeMix")
+    mul.data_type = "RGBA"
+    mul.blend_type = "MULTIPLY"
+    mul.inputs[0].default_value = 1.0
+    L.new(fib.outputs[2], mul.inputs[6])
+    L.new(band, mul.inputs[7])
+    L.new(mul.outputs[2], mx.inputs[7])
+    bsdf = N.new("ShaderNodeBsdfPrincipled")
+    L.new(mx.outputs[2], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.04
+    for k, v in (("Coat Weight", 1.0), ("Coat Roughness", 0.0), ("Subsurface Weight", 0.15)):
+        if k in bsdf.inputs:
+            bsdf.inputs[k].default_value = v
+    out = N.new("ShaderNodeOutputMaterial")
+    L.new(bsdf.outputs[0], out.inputs["Surface"])
+    return mat
+
+
+def ensure_teeth_material():
+    mat, fresh = _simple_mat("QUALIA_Teeth")
+    if fresh:
+        N, L = mat.node_tree.nodes, mat.node_tree.links
+        b = N.new("ShaderNodeBsdfPrincipled")
+        b.inputs["Base Color"].default_value = (0.86, 0.82, 0.74, 1)
+        b.inputs["Roughness"].default_value = 0.25
+        if "Subsurface Weight" in b.inputs:
+            b.inputs["Subsurface Weight"].default_value = 0.3
+        L.new(b.outputs[0], N.new("ShaderNodeOutputMaterial").inputs["Surface"])
+    return mat
+
+
+def ensure_lash_material():
+    mat, fresh = _simple_mat("QUALIA_Lashes")
+    if fresh:
+        N, L = mat.node_tree.nodes, mat.node_tree.links
+        ta, aa = N.new("ShaderNodeAttribute"), N.new("ShaderNodeAttribute")
+        ta.attribute_name, aa.attribute_name = "q_lash_t", "q_lash_a"
+
+        def m(op, a, b=None):
+            n = N.new("ShaderNodeMath")
+            n.operation = op
+            for i, v in enumerate((a, b)):
+                if v is None:
+                    continue
+                if isinstance(v, (int, float)):
+                    n.inputs[i].default_value = v
+                else:
+                    L.new(v, n.inputs[i])
+            return n.outputs[0]
+        # individual tapered lashes: thin wedges in angle, narrowing towards the tip
+        frac = m("FRACT", m("MULTIPLY", aa.outputs["Fac"], 38.0))
+        width = m("MULTIPLY", m("SUBTRACT", 1.0, ta.outputs["Fac"]), 0.55)
+        lash = m("LESS_THAN", m("ABSOLUTE", m("SUBTRACT", frac, 0.5)), width)
+        tip = m("LESS_THAN", ta.outputs["Fac"], 0.92)
+        b = N.new("ShaderNodeBsdfPrincipled")
+        b.name = "Principled BSDF"
+        b.inputs["Base Color"].default_value = (0.01, 0.008, 0.008, 1)
+        b.inputs["Roughness"].default_value = 0.4
+        L.new(m("MULTIPLY", lash, tip), b.inputs["Alpha"])
+        L.new(b.outputs[0], N.new("ShaderNodeOutputMaterial").inputs["Surface"])
+        for attr, val in (("surface_render_method", "DITHERED"), ("blend_method", "HASHED")):
+            try:
+                setattr(mat, attr, val)
+            except Exception:
+                pass
+    return mat
+
+
+# ── BDO-style direct sculpt: click a feature on the body, drag to reshape ─────
+
+def _morph_candidates(A, p, vid_full, face_scope):
+    np = A.np
+    out = []
+    for i, it in enumerate(p.morphs):
+        if it.category == "Expression" or (face_scope is not None and ((it.category in FACE_CATEGORIES) != face_scope)):
+            continue
+        for sign, tname in ((1, it.hi), (-1, it.lo)):
+            if not tname or tname.startswith("expr:"):
+                continue
+            idx, d = A.delta(tname)
+            k = np.searchsorted(idx, vid_full)
+            if k < len(idx) and idx[k] == vid_full:
+                vec = d[k]
+                mag = float(np.linalg.norm(vec))
+                if mag > 1e-5:
+                    out.append((i, sign, Vector(vec.tolist()), mag))
+    if not out:
+        return out
+    top = max(c[3] for c in out)
+    return [c for c in out if c[3] > top * 0.2]
+
+
+class QUALIA_OT_sculpt(bpy.types.Operator):
+    """Click on the face or body and drag: the matching anatomy slider follows your mouse (Esc / right-click to finish)"""
+    bl_idname = "qualia.sculpt"
+    bl_label = "Sculpt Avatar (click & drag)"
+    bl_options = {"REGISTER", "UNDO", "BLOCKING"}
+
+    def invoke(self, context, event):
+        if context.area is None or context.area.type != "VIEW_3D":
+            self.report({"WARNING"}, "Run this from the 3D viewport")
+            return {"CANCELLED"}
+        av = find_avatar("human", context)
+        if av is None or not av.get("qualia_mh") or human_assets() is None:
+            self.report({"WARNING"}, "Spawn the AAA human first")
+            return {"CANCELLED"}
+        self.av, self.A = av, human_assets()
+        self.drag = None
+        context.window_manager.modal_handler_add(self)
+        context.area.header_text_set("QUALIA SCULPT: click a feature and drag  |  Shift = fine  |  Esc / Right-click = done")
+        return {"RUNNING_MODAL"}
+
+    def _hit(self, context, event):
+        from bpy_extras import view3d_utils
+        from mathutils.bvhtree import BVHTree
+        region, rv3d = context.region, context.region_data
+        co = (event.mouse_region_x, event.mouse_region_y)
+        origin = view3d_utils.region_2d_to_origin_3d(region, rv3d, co)
+        direction = view3d_utils.region_2d_to_vector_3d(region, rv3d, co)
+        cage = child_by_role(self.av, "cage")
+        dg = context.evaluated_depsgraph_get()
+        tree = BVHTree.FromObject(cage, dg)
+        mw = cage.matrix_world
+        inv = mw.inverted()
+        loc, nrm, fidx, dist = tree.ray_cast(inv @ origin, (inv.to_3x3() @ direction).normalized())
+        if loc is None:
+            return None
+        poly = cage.data.polygons[fidx]
+        vbest = min(poly.vertices, key=lambda v: (cage.data.vertices[v].co - loc).length)
+        full = int(self.A.objects["body"]["verts_full"][vbest])
+        return full, mw @ loc
+
+    def modal(self, context, event):
+        from bpy_extras import view3d_utils
+        p = _props(context)
+        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+            context.area.header_text_set(None)
+            apply_mh_morphs(context, refit="now")
+            return {"FINISHED"}
+        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "NUMPAD_1", "NUMPAD_3", "NUMPAD_7"} or event.alt:
+            return {"PASS_THROUGH"}
+        if event.type == "LEFTMOUSE" and event.value == "PRESS":
+            hit = self._hit(context, event)
+            if hit is None:
+                return {"RUNNING_MODAL"}
+            vid, wpos = hit
+            neck = self.av.matrix_world @ self.av.data.bones["neck02"].head_local
+            face = wpos.z > neck.z
+            cands = _morph_candidates(self.A, p, vid, face)
+            self.drag = {"vid": vid, "pos": wpos, "cands": cands, "mouse": (event.mouse_region_x, event.mouse_region_y), "last": None}
+            return {"RUNNING_MODAL"}
+        if event.type == "LEFTMOUSE" and event.value == "RELEASE":
+            self.drag = None
+            apply_mh_morphs(context, refit="debounce")
+            return {"RUNNING_MODAL"}
+        if event.type == "MOUSEMOVE" and self.drag and self.drag["cands"]:
+            mx, my = event.mouse_region_x, event.mouse_region_y
+            dx, dy = mx - self.drag["mouse"][0], my - self.drag["mouse"][1]
+            self.drag["mouse"] = (mx, my)
+            if abs(dx) + abs(dy) < 1:
+                return {"RUNNING_MODAL"}
+            region, rv3d = context.region, context.region_data
+            mw3 = self.av.matrix_world.to_3x3()
+            p0 = view3d_utils.location_3d_to_region_2d(region, rv3d, self.drag["pos"])
+            best = None
+            md = Vector((dx, dy))
+            for i, sign, vec, mag in self.drag["cands"]:
+                p1 = view3d_utils.location_3d_to_region_2d(region, rv3d, self.drag["pos"] + mw3 @ vec)
+                if p0 is None or p1 is None:
+                    continue
+                s = Vector((p1.x - p0.x, p1.y - p0.y))
+                if s.length < 0.5:
+                    continue
+                along = md.dot(s) / s.length
+                score = along * min(1.0, s.length / 25.0)
+                if along > 0 and (best is None or score > best[0]):
+                    best = (score, i, sign, along / s.length)
+            if best:
+                _, i, sign, dv = best
+                it = p.morphs[i]
+                gain = 0.25 if event.shift else 1.0
+                _busy["lock"] = True
+                try:
+                    if it.bipolar:
+                        it.value = max(-1.0, min(1.0, it.value + sign * dv * gain))
+                    else:
+                        it.uvalue = max(0.0, min(1.0, it.uvalue + dv * gain))
+                    if p.symmetry:
+                        _mirror_item(p, it)
+                finally:
+                    _busy["lock"] = False
+                p.morph_category = it.category if it.category in CATEGORY_ORDER else p.morph_category
+                apply_mh_morphs(context, refit="none")
+                v = it.value if it.bipolar else it.uvalue
+                context.area.header_text_set(f"QUALIA SCULPT  ▸  {it.category} · {it.label}  {v:+.2f}     (Esc / right-click = done)")
+            return {"RUNNING_MODAL"}
+        return {"RUNNING_MODAL"} if self.drag else {"PASS_THROUGH"}
+
+
+def _mirror_item(p, it):
+    mk = _mirror_key(it.key)
+    if not mk:
+        return
+    for o in p.morphs:
+        if o.key == mk:
+            o.value, o.uvalue = it.value, it.uvalue
+            return
+
+
+def randomize_face(p, amount=0.45, seed=None):
+    import random
+    rnd = random.Random(seed)
+    _busy["lock"] = True
+    try:
+        for it in p.morphs:
+            if it.category in FACE_CATEGORIES and it.category not in ("Expression", "Asymmetry"):
+                if it.bipolar:
+                    it.value = max(-1, min(1, rnd.gauss(0, amount / 2)))
+                else:
+                    it.uvalue = max(0, min(1, abs(rnd.gauss(0, amount / 3))))
+        if p.symmetry:
+            for it in p.morphs:
+                if it.key.startswith(("r-",)) or "-r|" in it.key:
+                    _mirror_item(p, it)
+    finally:
+        _busy["lock"] = False
+
+
+def character_to_dict(p):
+    keys = ["h_gender", "h_age", "h_muscle", "h_weight", "h_height", "h_proportions", "h_african", "h_asian", "h_caucasian", "h_cup", "h_firmness",
+            "arm_l", "arm_r", "leg_l", "leg_r", "eye_color", "skin_tone", "skin_auto", "hair_mode", "salon_style", "hair_color", "hair_length", "hair_density",
+            "hair_thickness", "hair_curl", "hair_frizz", "hair_gravity"] + ["skin_" + s for s in SKIN_STATES]
+    d = {"qualia_character": 2, "params": {}, "morphs": {}}
+    for k in keys:
+        v = getattr(p, k)
+        d["params"][k] = list(v) if hasattr(v, "__len__") and not isinstance(v, str) else v
+    for it in p.morphs:
+        v = it.value if it.bipolar else it.uvalue
+        if abs(v) > 1e-4:
+            d["morphs"][it.key] = round(v, 4)
+    return d
+
+
+def character_from_dict(context, d):
+    p = _props(context)
+    A = human_assets()
+    if A is not None:
+        ensure_morph_items(p, A)
+    _busy["lock"] = True
+    try:
+        for k, v in (d.get("params") or {}).items():
+            if hasattr(p, k):
+                try:
+                    setattr(p, k, v)
+                except Exception:
+                    pass
+        mv = d.get("morphs") or {}
+        for it in p.morphs:
+            v = float(mv.get(it.key, 0.0))
+            if it.bipolar:
+                it.value = v
+            else:
+                it.uvalue = v
+    finally:
+        _busy["lock"] = False
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Engine A / B entry points
 # ─────────────────────────────────────────────────────────────────────────────
 
 BODY_PRESETS = {
-    "ATHLETIC_HERO": dict(height=1.82, muscularity=0.6, body_fat=0.1, bust=0.3, bust_shape=0.4, waist=-0.25, hips=0.1, thigh_mass=0.3),
-    "HEAVY_BODYBUILDER": dict(height=1.86, muscularity=1.0, body_fat=0.2, bust=0.25, bust_shape=0.3, waist=-0.1, hips=0.15, thigh_mass=0.65),
-    "SLENDER_RUNWAY": dict(height=1.8, muscularity=0.1, body_fat=0.0, bust=0.25, bust_shape=0.45, waist=-0.6, hips=-0.2, thigh_mass=0.0),
-    "CURVY_THICK": dict(height=1.68, muscularity=0.2, body_fat=0.45, bust=0.8, bust_shape=0.65, waist=-0.45, hips=0.75, thigh_mass=0.85),
-    "PETITE_CHIBI": dict(height=1.42, muscularity=0.05, body_fat=0.2, bust=0.2, bust_shape=0.5, waist=-0.2, hips=0.15, thigh_mass=0.25),
-    "CYBER_BRUTE": dict(height=2.02, muscularity=0.95, body_fat=0.3, bust=0.2, bust_shape=0.3, waist=0.2, hips=0.25, thigh_mass=0.7, arm_r="PROSTHETIC", leg_l="PROSTHETIC", skin_chrome=0.15, skin_weathering=0.5),
+    "ATHLETIC_HERO": dict(height=1.82, muscularity=0.6, body_fat=0.1, bust=0.3, bust_shape=0.4, waist=-0.25, hips=0.1, thigh_mass=0.3,
+                          h_gender=1.0, h_age=0.5, h_muscle=0.78, h_weight=0.45, h_proportions=0.85, h_cup=0.5, h_firmness=0.5),
+    "HEAVY_BODYBUILDER": dict(height=1.86, muscularity=1.0, body_fat=0.2, bust=0.25, bust_shape=0.3, waist=-0.1, hips=0.15, thigh_mass=0.65,
+                              h_gender=1.0, h_age=0.52, h_muscle=1.0, h_weight=0.85, h_proportions=0.7, h_cup=0.5, h_firmness=0.5),
+    "SLENDER_RUNWAY": dict(height=1.8, muscularity=0.1, body_fat=0.0, bust=0.25, bust_shape=0.45, waist=-0.6, hips=-0.2, thigh_mass=0.0,
+                           h_gender=0.0, h_age=0.45, h_muscle=0.4, h_weight=0.12, h_proportions=1.0, h_cup=0.3, h_firmness=0.7),
+    "CURVY_THICK": dict(height=1.68, muscularity=0.2, body_fat=0.45, bust=0.8, bust_shape=0.65, waist=-0.45, hips=0.75, thigh_mass=0.85,
+                        h_gender=0.0, h_age=0.47, h_muscle=0.5, h_weight=0.75, h_proportions=0.75, h_cup=0.9, h_firmness=0.55),
+    "PETITE_CHIBI": dict(height=1.42, muscularity=0.05, body_fat=0.2, bust=0.2, bust_shape=0.5, waist=-0.2, hips=0.15, thigh_mass=0.25,
+                         h_gender=0.0, h_age=0.36, h_muscle=0.4, h_weight=0.4, h_proportions=0.3, h_cup=0.35, h_firmness=0.6),
+    "CYBER_BRUTE": dict(height=2.02, muscularity=0.95, body_fat=0.3, bust=0.2, bust_shape=0.3, waist=0.2, hips=0.25, thigh_mass=0.7, arm_r="PROSTHETIC", leg_l="PROSTHETIC", skin_chrome=0.15, skin_weathering=0.5,
+                        h_gender=1.0, h_age=0.6, h_muscle=0.95, h_weight=0.8, h_proportions=0.6, h_cup=0.5, h_firmness=0.5),
 }
 CREATURE_PRESETS = {
     "QUADRUPED_STALKER": dict(body_type="QUADRUPED", arm_count=0, leg_count=4, head_count=1, tails=1, wings=0),
@@ -1583,6 +2777,23 @@ CREATURE_PRESETS = {
 def create_human(context=None, with_hair=True):
     context = context or bpy.context
     p = _props(context)
+    if human_assets() is not None and p.use_aaa_human:
+        old = find_avatar("human", context)
+        worn = [(c, c.get("qualia_slot")) for c in (old.children if old else []) if c.get("qualia_role") == "garment" and c.get("qualia_worn")]
+        for c, _s in worn:  # keep worn garments, re-snap them to the rebuilt body
+            mw = c.matrix_world.copy()
+            c.parent = None
+            c.matrix_world = mw
+        arm = build_mh_human(context)
+        _match_height(context)
+        apply_mh_morphs(context, refit="now")
+        apply_skin_params(context)
+        if with_hair:
+            ensure_hair(context, arm)
+        for c, slot in worn:
+            if c.name in bpy.data.objects:
+                snap_garment(context, c, arm, slot, refit=False)
+        return arm
     arm, body, cage = build_avatar(context, human_spec(p), "human", "QUALIA_Human")
     apply_human_params(context)
     apply_skin_params(context)
@@ -1644,8 +2855,20 @@ CREATURE_KEYS = {"body_type", "arm_count", "leg_count", "head_count", "tails", "
 # 9-slot wardrobe auto-snapper
 # ─────────────────────────────────────────────────────────────────────────────
 
+MH_ALIAS = {"upperarm_l": "upperarm01.L", "upperarm_r": "upperarm01.R", "thigh_l": "upperleg01.L", "thigh_r": "upperleg01.R",
+            "calf_l": "lowerleg01.L", "calf_r": "lowerleg01.R", "foot_l": "foot.L", "foot_r": "foot.R", "neck_01": "neck01",
+            "pelvis": "root", "spine_01": "spine04", "spine_02": "spine03", "spine_03": "spine01", "head": "head",
+            "lowerarm_l": "lowerarm01.L", "lowerarm_r": "lowerarm01.R", "hand_l": "wrist.L", "hand_r": "wrist.R"}
+
+
+def bname(av, name):
+    if av is not None and av.get("qualia_mh") and name in MH_ALIAS:
+        return MH_ALIAS[name]
+    return name
+
+
 def _bone_z(av, name, tail=False):
-    b = av.data.bones.get(name)
+    b = av.data.bones.get(bname(av, name))
     if b is None:
         return None
     v = b.tail_local if tail else b.head_local
@@ -1748,7 +2971,7 @@ def import_garment(context, filepath, slot, attach=True):
     return main
 
 
-def snap_garment(context, garment, av, slot):
+def snap_garment(context, garment, av, slot, refit=True):
     # replace whatever was in this slot before
     for c in list(av.children):
         if c is not garment and c.get("qualia_role") == "garment" and c.get("qualia_slot") == slot and c.get("qualia_worn"):
@@ -1756,14 +2979,18 @@ def snap_garment(context, garment, av, slot):
             c.hide_set(True)
             c.hide_render = True
     context.view_layer.update()
-    lo, hi = _world_bbox([garment])
-    size = hi - lo
-    centre, target = slot_anchor(av, slot)
-    sc = min(target.z / max(size.z, 1e-5), target.x / max(size.x, 1e-5))
-    T = Matrix.Translation(centre) @ Matrix.Scale(sc, 4) @ Matrix.Translation(-(lo + hi) / 2)
-    garment.data.transform(T)
-    garment.data.update()
-    garment.matrix_world = Matrix.Identity(4)
+    if refit:
+        lo, hi = _world_bbox([garment])
+        size = hi - lo
+        centre, target = slot_anchor(av, slot)
+        sc = min(target.z / max(size.z, 1e-5), target.x / max(size.x, 1e-5))
+        T = Matrix.Translation(centre) @ Matrix.Scale(sc, 4) @ Matrix.Translation(-(lo + hi) / 2)
+        garment.data.transform(T)
+        garment.data.update()
+        garment.matrix_world = Matrix.Identity(4)
+    else:  # already placed: bake its world transform, then rebind
+        garment.data.transform(garment.matrix_world)
+        garment.matrix_world = Matrix.Identity(4)
     cage, body = child_by_role(av, "cage"), child_by_role(av, "body")
     garment.modifiers.clear()
     garment.vertex_groups.clear()
@@ -1845,8 +3072,17 @@ def _norm(name):
     return "".join(ch for ch in n if ch.isalnum())
 
 
+MH_CANON = {"hips": "root", "spine": "spine04", "spine1": "spine03", "spine2": "spine01", "neck": "neck01", "head": "head",
+            "l_shoulder": "clavicle.L", "r_shoulder": "clavicle.R", "l_upperarm": "upperarm01.L", "r_upperarm": "upperarm01.R",
+            "l_forearm": "lowerarm01.L", "r_forearm": "lowerarm01.R", "l_hand": "wrist.L", "r_hand": "wrist.R",
+            "l_thigh": "upperleg01.L", "r_thigh": "upperleg01.R", "l_calf": "lowerleg01.L", "r_calf": "lowerleg01.R",
+            "l_foot": "foot.L", "r_foot": "foot.R"}
+
+
 def canon_map(arm_obj):
     """canonical key -> bone name for any humanoid naming scheme (Mixamo / UE / Rigify-like / ours)."""
+    if "spine05" in arm_obj.data.bones and "upperleg01.L" in arm_obj.data.bones:
+        return {k: v for k, v in MH_CANON.items() if v in arm_obj.data.bones}
     out = {}
     names = {_norm(b.name): b.name for b in arm_obj.data.bones}
     for key, aliases in CANON.items():
@@ -2384,8 +3620,13 @@ def collect_state(context=None):
     st = {"blender": bpy.app.version_string, "addon": ADDON_VERSION, "human": hu.name if hu else None, "creature": cr.name if cr else None,
           "wardrobe": wardrobe_state(hu), "params": {}}
     for k in ("height", "muscularity", "body_fat", "bust", "bust_shape", "waist", "hips", "thigh_mass", "arm_l", "arm_r", "leg_l", "leg_r", "hair_mode",
+              "h_gender", "h_age", "h_muscle", "h_weight", "h_proportions", "h_african", "h_asian", "h_caucasian", "h_cup", "h_firmness",
+              "lip_tint", "blush", "brow_density", "salon_style", "hair_length", "hair_density", "hair_gravity", "hair_stiffness", "hair_damping",
               "body_type", "arm_count", "leg_count", "head_count", "tails", "wings", "torso_count", "chain_mode") + tuple("skin_" + s for s in SKIN_STATES):
-        st["params"][k] = getattr(p, k)
+        v = getattr(p, k)
+        st["params"][k] = list(v) if hasattr(v, "__len__") and not isinstance(v, str) else v
+    for k in ("skin_tone", "eye_color", "hair_color"):
+        st["params"][k] = list(getattr(p, k))
     if cr:
         st["creature_bones"] = len(cr.data.bones)
     if hu:
@@ -2419,10 +3660,18 @@ def handle_message(msg, context=None):
         vals = None
     if vals is not None:
         structural = set_many(p, vals)
+        if not any(k.startswith("h_") for k in vals):
+            sync_legacy(p, [k for k in vals if k in LEGACY_TO_MACRO])
+        if "skin_tone" in vals and "skin_auto" not in vals:
+            p.skin_auto = False
+        if "height" in vals:
+            p.height_mode = "METRES"
+            _match_height(context)
         if find_avatar("human", context) is None and any(k in vals for k in ("height", "muscularity", "body_fat", "bust", "waist", "hips", "thigh_mass")):
             create_human(context)
         elif structural:
-            create_human(context)
+            av0 = find_avatar("human", context)
+            update_limbs(context) if (av0 is not None and av0.get("qualia_mh")) else create_human(context)
         apply_human_params(context)
         apply_skin_params(context)
         apply_hair_params(context)
@@ -2482,6 +3731,30 @@ def handle_message(msg, context=None):
     elif t == "convert_fbx":
         res["converted"] = convert_glb_to_fbx(context, msg["glb_path"], msg["fbx_path"])
         res["fbx_path"] = msg["fbx_path"]
+    elif t == "set_morphs":
+        A = human_assets()
+        if A is not None:
+            ensure_morph_items(p, A)
+            vals = msg.get("values") or {}
+            _busy["lock"] = True
+            try:
+                for it in p.morphs:
+                    if it.key in vals:
+                        if it.bipolar:
+                            it.value = max(-1.0, min(1.0, float(vals[it.key])))
+                        else:
+                            it.uvalue = max(0.0, min(1.0, float(vals[it.key])))
+            finally:
+                _busy["lock"] = False
+            apply_mh_morphs(context, refit="now")
+    elif t == "randomize_face":
+        randomize_face(p, float(msg.get("amount", 0.45)), msg.get("seed"))
+        apply_mh_morphs(context, refit="now")
+    elif t == "load_character":
+        character_from_dict(context, msg.get("character") or {})
+        create_human(context) if find_avatar("human", context) is None else (update_limbs(context), apply_mh_morphs(context, refit="now"), apply_skin_params(context))
+    elif t == "save_character":
+        res["character"] = character_to_dict(p)
     elif t == "get_state":
         pass
     else:
@@ -2535,14 +3808,89 @@ def _pump():
 # Properties
 # ─────────────────────────────────────────────────────────────────────────────
 
+LEGACY_TO_MACRO = {"muscularity": ("h_muscle", lambda v: 0.3 + 0.7 * v), "body_fat": ("h_weight", lambda v: 0.25 + 0.75 * v),
+                   "bust": ("h_cup", lambda v: v), "bust_shape": ("h_firmness", lambda v: 1.0 - v)}
+
+
+def sync_legacy(p, keys):
+    """Dashboard / bridge sliders (muscularity, body fat, bust ...) drive the AAA macros."""
+    _busy["lock"] = True
+    try:
+        for k in keys:
+            if k in LEGACY_TO_MACRO:
+                tgt, f = LEGACY_TO_MACRO[k]
+                setattr(p, tgt, max(0.0, min(1.0, f(getattr(p, k)))))
+    finally:
+        _busy["lock"] = False
+
+
 def _upd_morph(self, context):
     if not _busy["lock"]:
+        av = find_avatar("human", context)
+        if av is not None and av.get("qualia_mh"):
+            sync_legacy(self, LEGACY_TO_MACRO.keys())
         apply_human_params(context)
 
 
 def _upd_limb(self, context):
-    if not _busy["lock"] and find_avatar("human", context):
+    if _busy["lock"]:
+        return
+    av = find_avatar("human", context)
+    if av is not None and av.get("qualia_mh"):
+        update_limbs(context)
+    elif av is not None:
         create_human(context)
+
+
+def _upd_mh(self, context):
+    if not _busy["lock"]:
+        apply_mh_morphs(context)
+        if self.skin_auto:
+            apply_skin_params(context)
+
+
+def _upd_height(self, context):
+    if _busy["lock"]:
+        return
+    av = find_avatar("human", context)
+    if av is not None and av.get("qualia_mh"):
+        _match_height(context)
+        apply_mh_morphs(context)
+    else:
+        apply_human_params(context)
+
+
+def _upd_h_height(self, context):
+    if _busy["lock"]:
+        return
+    _busy["lock"] = True
+    try:
+        self.height_mode = "MORPH"
+    finally:
+        _busy["lock"] = False
+    av = find_avatar("human", context)
+    if av is not None:
+        av.scale = (1, 1, 1)
+    apply_mh_morphs(context)
+
+
+def _upd_morph_item(self, context):
+    if _busy["lock"]:
+        return
+    p = _props(context)
+    if p.symmetry:
+        _busy["lock"] = True
+        try:
+            _mirror_item(p, self)
+        finally:
+            _busy["lock"] = False
+    apply_mh_morphs(context)
+
+
+def _upd_skin_tone(self, context):
+    if not _busy["lock"]:
+        self.skin_auto = False  # the user picked a colour: stop following heritage
+        apply_skin_params(context)
 
 
 def _upd_skin(self, context):
@@ -2573,6 +3921,21 @@ def _upd_creature_skin(self, context):
 LIMB_MODES = [("NATURAL", "Natural", ""), ("AMPUTEE", "Amputee", ""), ("PROSTHETIC", "Prosthetic", "")]
 
 
+class QualiaMorph(bpy.types.PropertyGroup):
+    key: StringProperty()
+    label: StringProperty()
+    category: StringProperty()
+    lo: StringProperty()
+    hi: StringProperty()
+    bipolar: BoolProperty()
+    value: FloatProperty(name="Value", default=0.0, min=-1.0, max=1.0, update=_upd_morph_item)
+    uvalue: FloatProperty(name="Value", default=0.0, min=0.0, max=1.0, update=_upd_morph_item)
+
+
+def _cat_items(self, context):
+    return [(c, c, "") for c in CATEGORY_ORDER]
+
+
 class QualiaWardrobeItem(bpy.types.PropertyGroup):
     slot: StringProperty()
     path: StringProperty(subtype="FILE_PATH")
@@ -2584,7 +3947,28 @@ class QualiaProps(bpy.types.PropertyGroup):
     auto_attach: BoolProperty(name="Auto-wear new Trellis garments", default=True)
     show_gizmos: BoolProperty(name="Viewport grab gizmos", default=True)
     # human
-    height: FloatProperty(name="Height (m)", default=1.76, min=1.2, max=2.3, update=_upd_morph)
+    height: FloatProperty(name="Height (m)", default=1.72, min=1.2, max=2.3, update=_upd_height)
+    height_mode: EnumProperty(items=[("METRES", "Metres", ""), ("MORPH", "Morph", "")], default="METRES")
+    use_aaa_human: BoolProperty(name="AAA sculpted base body", default=True, description="Use the artist-modelled CC0 human with 1,274 morph targets (falls back to the procedural body if the asset pack is missing)")
+    h_gender: FloatProperty(name="Gender", description="0 = female, 1 = male", default=0.0, min=0, max=1, update=_upd_mh)
+    h_age: FloatProperty(name="Age", description="0 = 1 yr, 0.5 = 25 yrs, 1 = 90 yrs", default=0.5, min=0, max=1, update=_upd_mh)
+    h_muscle: FloatProperty(name="Muscle", default=0.5, min=0, max=1, update=_upd_mh)
+    h_weight: FloatProperty(name="Weight", default=0.5, min=0, max=1, update=_upd_mh)
+    h_height: FloatProperty(name="Height", default=0.5, min=0, max=1, update=_upd_h_height)
+    h_proportions: FloatProperty(name="Proportions", description="0 = uncommon, 1 = idealised heroic proportions", default=0.6, min=0, max=1, update=_upd_mh)
+    h_african: FloatProperty(name="African", default=0.333, min=0, max=1, update=_upd_mh)
+    h_asian: FloatProperty(name="Asian", default=0.333, min=0, max=1, update=_upd_mh)
+    h_caucasian: FloatProperty(name="Caucasian", default=0.334, min=0, max=1, update=_upd_mh)
+    h_cup: FloatProperty(name="Breast Size", default=0.5, min=0, max=1, update=_upd_mh)
+    h_firmness: FloatProperty(name="Breast Firmness", default=0.5, min=0, max=1, update=_upd_mh)
+    morphs: CollectionProperty(type=QualiaMorph)
+    morph_category: EnumProperty(name="Feature", items=_cat_items)
+    morph_search: StringProperty(name="Search", default="", options={"TEXTEDIT_UPDATE"})
+    symmetry: BoolProperty(name="Symmetry", default=True)
+    eye_color: FloatVectorProperty(name="Iris", subtype="COLOR", size=3, min=0, max=1, default=(0.18, 0.32, 0.12), update=_upd_skin)
+    lip_tint: FloatProperty(name="Lip Tint", default=0.55, min=0, max=1, update=_upd_skin)
+    blush: FloatProperty(name="Blush", default=0.25, min=0, max=1, update=_upd_skin)
+    brow_density: FloatProperty(name="Brow Density", default=0.7, min=0, max=1, update=_upd_skin)
     muscularity: FloatProperty(name="Muscularity", default=0.25, min=0, max=1, update=_upd_morph)
     body_fat: FloatProperty(name="Body Fat", default=0.15, min=0, max=1, update=_upd_morph)
     bust: FloatProperty(name="Bust Cup", default=0.35, min=0, max=1, update=_upd_morph)
@@ -2599,7 +3983,8 @@ class QualiaProps(bpy.types.PropertyGroup):
     sdf_skin: BoolProperty(name="Fused SDF skin", default=True, update=_upd_morph)
     sdf_voxel: FloatProperty(name="Skin resolution (m)", default=0.014, min=0.005, max=0.06, precision=3, update=_upd_morph)
     # skin
-    skin_tone: FloatVectorProperty(name="Skin Tone", subtype="COLOR", size=3, min=0, max=1, default=(0.78, 0.52, 0.42), update=_upd_skin)
+    skin_tone: FloatVectorProperty(name="Skin Tone", subtype="COLOR", size=3, min=0, max=1, default=(0.6, 0.38, 0.29), update=_upd_skin_tone)
+    skin_auto: BoolProperty(name="Skin tone from heritage", default=True, update=_upd_skin)
     skin_pores: FloatProperty(name="Flawless Pore SSS", default=0.5, min=0, max=1, update=_upd_skin)
     skin_weathering: FloatProperty(name="Weathering / Scars", default=0, min=0, max=1, update=_upd_skin)
     skin_zombie: FloatProperty(name="Zombie / Decay / Sinew", default=0, min=0, max=1, update=_upd_skin)
@@ -2614,9 +3999,9 @@ class QualiaProps(bpy.types.PropertyGroup):
     hair_mode: EnumProperty(name="Hair Mode", items=[("ANIME", "Anime / Game Chunks", ""), ("SALON", "Salon Styled", ""), ("STRANDS", "Realistic Strands", ""), ("PHYSICS", "Auto-Spring Physics", "")], update=_upd_hair_mode)
     salon_style: EnumProperty(name="Salon Style", items=[("CURLS", "Curls", ""), ("BRAIDS", "Braids", ""), ("BUNS", "Space Buns", "")], update=_upd_hair)
     hair_color: FloatVectorProperty(name="Hair Colour", subtype="COLOR", size=3, min=0, max=1, default=(0.05, 0.03, 0.08), update=_upd_hair)
-    hair_length: FloatProperty(name="Length", default=0.3, min=0.02, max=1.6, update=_upd_hair)
-    hair_density: IntProperty(name="Clumps / Strands", default=46, min=1, max=20000, update=_upd_hair)
-    hair_thickness: FloatProperty(name="Thickness", default=0.03, min=0.0003, max=0.12, precision=4, update=_upd_hair)
+    hair_length: FloatProperty(name="Length", default=0.24, min=0.02, max=1.6, update=_upd_hair)
+    hair_density: IntProperty(name="Clumps / Strands", default=260, min=1, max=20000, update=_upd_hair)
+    hair_thickness: FloatProperty(name="Thickness", default=0.012, min=0.0003, max=0.12, precision=4, update=_upd_hair)
     hair_curl: FloatProperty(name="Curl", default=0.0, min=0, max=0.06, precision=3, update=_upd_hair)
     hair_frizz: FloatProperty(name="Frizz", default=0.0, min=0, max=0.05, precision=3, update=_upd_hair)
     hair_gravity: FloatProperty(name="Gravity", default=1.4, min=0, max=3, update=_upd_hair)
@@ -2688,7 +4073,15 @@ class QUALIA_OT_body_preset(bpy.types.Operator):
         p = _props(context)
         set_many(p, {"arm_l": "NATURAL", "arm_r": "NATURAL", "leg_l": "NATURAL", "leg_r": "NATURAL", "skin_chrome": 0.0, "skin_weathering": 0.0})
         set_many(p, BODY_PRESETS[self.preset])
-        create_human(context)
+        p.height_mode = "METRES"
+        av = find_avatar("human", context)
+        if av is not None and av.get("qualia_mh"):
+            _match_height(context)
+            update_limbs(context)
+            apply_mh_morphs(context, refit="now")
+            apply_skin_params(context)
+        else:
+            create_human(context)
         return {"FINISHED"}
 
 
@@ -2826,6 +4219,78 @@ class QUALIA_OT_export(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
 
+class QUALIA_OT_randomize_face(bpy.types.Operator):
+    bl_idname = "qualia.randomize_face"
+    bl_label = "Randomize Face"
+    bl_options = {"REGISTER", "UNDO"}
+    amount: FloatProperty(name="Amount", default=0.45, min=0.05, max=1.0)
+
+    def execute(self, context):
+        randomize_face(_props(context), self.amount)
+        apply_mh_morphs(context, refit="now")
+        return {"FINISHED"}
+
+
+class QUALIA_OT_reset_category(bpy.types.Operator):
+    bl_idname = "qualia.reset_category"
+    bl_label = "Reset Feature Sliders"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        p = _props(context)
+        _busy["lock"] = True
+        try:
+            for it in p.morphs:
+                if it.category == p.morph_category:
+                    it.value, it.uvalue = 0.0, 0.0
+        finally:
+            _busy["lock"] = False
+        apply_mh_morphs(context, refit="now")
+        return {"FINISHED"}
+
+
+class QUALIA_OT_save_character(bpy.types.Operator):
+    bl_idname = "qualia.save_character"
+    bl_label = "Save Character"
+    filepath: StringProperty(subtype="FILE_PATH")
+    filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
+
+    def execute(self, context):
+        path = bpy.path.ensure_ext(self.filepath, ".json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(character_to_dict(_props(context)), f, indent=1)
+        self.report({"INFO"}, "Saved " + path)
+        return {"FINISHED"}
+
+    def invoke(self, context, event):
+        self.filepath = "qualia_character.json"
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+
+class QUALIA_OT_load_character(bpy.types.Operator):
+    bl_idname = "qualia.load_character"
+    bl_label = "Load Character"
+    bl_options = {"REGISTER", "UNDO"}
+    filepath: StringProperty(subtype="FILE_PATH")
+    filter_glob: StringProperty(default="*.json", options={"HIDDEN"})
+
+    def execute(self, context):
+        with open(self.filepath, encoding="utf-8") as f:
+            character_from_dict(context, json.load(f))
+        if find_avatar("human", context) is None:
+            create_human(context)
+        else:
+            update_limbs(context)
+            apply_mh_morphs(context, refit="now")
+            apply_skin_params(context)
+        return {"FINISHED"}
+
+    def invoke(self, context, event):
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Viewport grab gizmos
 # ─────────────────────────────────────────────────────────────────────────────
@@ -2850,7 +4315,8 @@ class QUALIA_GGT_body(bpy.types.GizmoGroup):
     @classmethod
     def poll(cls, context):
         p = getattr(context.scene, "qualia", None)
-        return bool(p and p.show_gizmos and find_avatar("human", context) is not None)
+        av = find_avatar("human", context) if p else None
+        return bool(p and p.show_gizmos and av is not None and not av.get("qualia_mh"))
 
     def setup(self, context):
         self.items = []
@@ -2880,7 +4346,7 @@ class QUALIA_GGT_body(bpy.types.GizmoGroup):
         if av is None:
             return
         for gz, bone, axis, off in self.items:
-            b = av.pose.bones.get(bone)
+            b = av.pose.bones.get(bname(av, bone))
             if b is None:
                 continue
             origin = av.matrix_world @ (b.head + Vector(off))
@@ -2942,22 +4408,82 @@ class QUALIA_PT_human(_Base, bpy.types.Panel):
     def draw(self, context):
         p = _props(context)
         l = self.layout
-        l.operator("qualia.create_human", icon="OUTLINER_OB_ARMATURE")
+        av = find_avatar("human", context)
+        aaa = av is not None and av.get("qualia_mh")
+        row = l.row(align=True)
+        row.scale_y = 1.3
+        row.operator("qualia.create_human", text="Rebuild Human" if av else "Spawn Human", icon="OUTLINER_OB_ARMATURE")
+        if human_assets() is None:
+            l.label(text="AAA asset pack missing: procedural body in use", icon="ERROR")
+        else:
+            l.prop(p, "use_aaa_human")
         box = l.box()
-        box.label(text="1-Click Body Presets")
+        box.label(text="Presets", icon="PRESET")
         grid = box.grid_flow(columns=2, align=True)
         for key, label in (("ATHLETIC_HERO", "Athletic Hero"), ("HEAVY_BODYBUILDER", "Heavy Bodybuilder"), ("SLENDER_RUNWAY", "Slender / Runway"),
                            ("CURVY_THICK", "Curvy / Thick"), ("PETITE_CHIBI", "Petite / Chibi"), ("CYBER_BRUTE", "Cyber-Brute")):
             grid.operator("qualia.body_preset", text=label).preset = key
-        box = l.box()
-        box.label(text="Live Body Morphs (Geometry Nodes)")
-        col = box.column(align=True)
-        for k in ("height", "muscularity", "body_fat", "bust", "bust_shape", "waist", "hips", "thigh_mass"):
-            col.prop(p, k, slider=True)
-        box.prop(p, "show_gizmos")
         row = box.row(align=True)
-        row.prop(p, "sdf_skin")
-        row.prop(p, "sdf_voxel", text="")
+        row.operator("qualia.save_character", icon="FILE_TICK")
+        row.operator("qualia.load_character", icon="FILE_FOLDER")
+        if not aaa:
+            box = l.box()
+            box.label(text="Live Body Morphs (Geometry Nodes)")
+            col = box.column(align=True)
+            for k in ("height", "muscularity", "body_fat", "bust", "bust_shape", "waist", "hips", "thigh_mass"):
+                col.prop(p, k, slider=True)
+            box.prop(p, "show_gizmos")
+            row = box.row(align=True)
+            row.prop(p, "sdf_skin")
+            row.prop(p, "sdf_voxel", text="")
+        else:
+            row = l.row()
+            row.scale_y = 1.5
+            row.operator("qualia.sculpt", text="Sculpt: click & drag on the body", icon="SCULPTMODE_HLT")
+            box = l.box()
+            box.label(text=f"Identity  \u00b7  {av.get('qualia_height_m', 0):.2f} m", icon="USER")
+            col = box.column(align=True)
+            col.prop(p, "h_gender", slider=True)
+            col.prop(p, "h_age", slider=True)
+            col.prop(p, "height", text="Height (m)")
+            col.prop(p, "h_proportions", slider=True)
+            col.separator()
+            col.label(text="Heritage")
+            col.prop(p, "h_african", slider=True)
+            col.prop(p, "h_asian", slider=True)
+            col.prop(p, "h_caucasian", slider=True)
+            box = l.box()
+            box.label(text="Physique", icon="MOD_ARMATURE")
+            col = box.column(align=True)
+            col.prop(p, "h_muscle", slider=True)
+            col.prop(p, "h_weight", slider=True)
+            col.prop(p, "h_cup", slider=True)
+            col.prop(p, "h_firmness", slider=True)
+            box = l.box()
+            row = box.row(align=True)
+            row.prop(p, "morph_category", text="")
+            row.prop(p, "symmetry", text="", icon="MOD_MIRROR")
+            row.operator("qualia.reset_category", text="", icon="LOOP_BACK")
+            box.prop(p, "morph_search", text="", icon="VIEWZOOM")
+            row = box.row(align=True)
+            row.operator("qualia.randomize_face", text="Randomize Face", icon="FILE_REFRESH")
+            col = box.column(align=True)
+            q = p.morph_search.strip().lower()
+            shown = 0
+            for it in p.morphs:
+                if q:
+                    if q not in it.label.lower() and q not in it.category.lower():
+                        continue
+                elif it.category != p.morph_category:
+                    continue
+                if p.symmetry and (it.key.startswith("r-") or "-r|" in it.key or it.key.endswith("-r") or "-right-" in it.key):
+                    continue
+                lab = it.label.replace("Left ", "").replace("left ", "") if p.symmetry else it.label
+                col.prop(it, "value" if it.bipolar else "uvalue", text=lab, slider=True)
+                shown += 1
+                if shown >= 80:
+                    col.label(text="... refine the search to see more")
+                    break
         box = l.box()
         box.label(text="Amputee / Prosthetic Limbs")
         g = box.grid_flow(columns=2, align=True)
@@ -2973,7 +4499,13 @@ class QUALIA_PT_skin(_Base, bpy.types.Panel):
     def draw(self, context):
         p = _props(context)
         col = self.layout.column(align=True)
+        col.prop(p, "skin_auto")
         col.prop(p, "skin_tone")
+        col.prop(p, "eye_color")
+        col.prop(p, "lip_tint", slider=True)
+        col.prop(p, "blush", slider=True)
+        col.prop(p, "brow_density", slider=True)
+        col.separator()
         for k in SKIN_STATES:
             col.prop(p, "skin_" + k, slider=True)
 
@@ -3061,7 +4593,7 @@ class QUALIA_PT_anim(_Base, bpy.types.Panel):
         l.operator("qualia.export", icon="EXPORT")
 
 
-CLASSES = [QualiaWardrobeItem, QualiaProps, QUALIA_OT_connect, QUALIA_OT_disconnect, QUALIA_OT_create_human, QUALIA_OT_body_preset, QUALIA_OT_creature_preset,
+CLASSES = [QualiaMorph, QualiaWardrobeItem, QualiaProps, QUALIA_OT_sculpt, QUALIA_OT_randomize_face, QUALIA_OT_reset_category, QUALIA_OT_save_character, QUALIA_OT_load_character, QUALIA_OT_connect, QUALIA_OT_disconnect, QUALIA_OT_create_human, QUALIA_OT_body_preset, QUALIA_OT_creature_preset,
            QUALIA_OT_build_creature, QUALIA_OT_hair, QUALIA_OT_import_garment, QUALIA_OT_wear_item, QUALIA_OT_retarget, QUALIA_OT_export, QUALIA_GGT_body,
            QUALIA_UL_wardrobe, QUALIA_PT_bridge, QUALIA_PT_human, QUALIA_PT_skin, QUALIA_PT_hair, QUALIA_PT_wardrobe, QUALIA_PT_creature, QUALIA_PT_anim]
 

@@ -5,7 +5,7 @@ cd /d "%~dp0"
 echo.
 echo  ================================================================
 echo    QUALIA STUDIO  -  one-click launcher
-echo    Dashboard:  http://127.0.0.1:8765
+echo    Opens in its own desktop window (engine on 127.0.0.1:8765)
 echo  ================================================================
 echo.
 
@@ -41,12 +41,12 @@ echo  [1/4] Creating the private Python environment (.venv) ...
 if errorlevel 1 goto fail_venv
 
 :have_venv
-if exist "%VENV%\.qualia_deps_v2" goto deps_ok
+if exist "%VENV%\.qualia_deps_v3" goto deps_ok
 echo  [2/4] Installing packages (first run only - needs internet once) ...
 "%PYEXE%" -m pip install --upgrade pip >nul 2>nul
-"%PYEXE%" -m pip install fastapi "uvicorn[standard]" websockets opencv-python numpy pillow requests python-multipart
+"%PYEXE%" -m pip install fastapi "uvicorn[standard]" websockets opencv-python numpy pillow requests python-multipart pywebview
 if errorlevel 1 goto fail_pip
-echo ok> "%VENV%\.qualia_deps_v2"
+echo ok> "%VENV%\.qualia_deps_v3"
 echo        optional: AI clothing segmentation (rembg) ...
 "%PYEXE%" -m pip install rembg onnxruntime
 if errorlevel 1 echo        rembg could not be installed - the built-in OpenCV method will be used instead.
@@ -62,9 +62,9 @@ echo  [2/4] Packages already installed (works offline).
 echo  [3/4] Registering the QUALIA Blender add-on ...
 "%PYEXE%" qualia_local_bridge.py --install-addon
 
-echo  [4/4] Starting the bridge and opening the dashboard ...
+echo  [4/4] Starting QUALIA Studio ...
 echo.
-echo        Keep this window open while you work. Close it to stop QUALIA Studio.
+echo        Close the QUALIA Studio window to stop everything.
 echo.
 "%PYEXE%" qualia_local_bridge.py %*
 echo.
