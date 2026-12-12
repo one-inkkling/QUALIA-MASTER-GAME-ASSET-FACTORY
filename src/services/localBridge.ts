@@ -2,11 +2,9 @@
 // pattern SVGs, night shift and the live Blender link. When the studio runs inside the
 // desktop window it is served by the engine itself, so every call is same-origin.
 import { useEffect, useRef, useState } from 'react';
+import { engineBase } from './enginePort';
 
-export function engineBase(): string {
-  if (typeof location !== 'undefined' && /^https?:$/.test(location.protocol) && location.port === '8765') return location.origin;
-  return 'http://127.0.0.1:8765';
-}
+export { engineBase };
 
 export async function engine<T = any>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(engineBase() + path, init);

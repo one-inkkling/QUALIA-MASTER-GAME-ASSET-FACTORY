@@ -3,8 +3,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Asset, BridgeConfig, BridgeId, BridgeState, InboxItem, Job, Tag, TagGroup } from '../types';
 import { defaultTagBank, groupColor } from '../data/tagBank';
-import { DEFAULT_BRIDGES, api, type BridgeLogEntry } from '../services/AssetPipelineAPI';
-import { debouncedIdbStorage } from './idbStorage';
+import { DEFAULT_BRIDGES, api, migrateBridgeConfig, type BridgeLogEntry } from '../services/AssetPipelineAPI';
+import { PROJECT_KEY, debouncedIdbStorage } from './idbStorage';
 import { nowIso, snake, uid } from '../lib/util';
 import { defaultPbr } from '../lib/pbr';
 
@@ -224,13 +224,13 @@ export const useStore = create<State>()(
       resetProject: () => set({ assets: [], inbox: [], jobs: [], tags: defaultTagBank(), seeded: false, selectedId: null }),
     }),
     {
-      name: 'qualia-project-v1',
+      name: PROJECT_KEY,
       storage: debouncedIdbStorage<Partial<State>>(1200),
       partialize: (s) => ({ assets: s.assets, inbox: s.inbox, tags: s.tags, bridges: s.bridges, jobs: s.jobs.slice(-30), seeded: s.seeded }),
       onRehydrateStorage: () => (state) => {
         const patch: Partial<State> = { hydrated: true };
         if (state) {
-          const bridges = { ...DEFAULT_BRIDGES, ...state.bridges };
+          const bridges = migrateBridgeConfig({ ...DEFAULT_BRIDGES, ...state.bridges });
           api.setConfig(bridges);
           patch.bridges = bridges;
           // any items interrupted mid-run go back to the queue

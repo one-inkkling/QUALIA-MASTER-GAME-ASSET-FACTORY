@@ -9,5 +9,18 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // Coordinator & App Broker Host-AI panel (right edge). Local: 127.0.0.1:8700, cloud: /svc/broker.
+      // If the broker is not running nothing appears and the studio works as before.
+      (function () {
+        var cloud = location.pathname.indexOf('/svc/factory') === 0;
+        var s = document.createElement('script');
+        s.src = (cloud ? location.origin + '/svc/broker' : 'http://127.0.0.1:8700') + '/sdk/broker-host-ai.js';
+        s.defer = true;
+        s.setAttribute('data-app', 'factory');
+        s.onerror = function () { s.remove(); };
+        document.body.appendChild(s);
+      })();
+    </script>
   </body>
 </html>

@@ -15,3 +15,4 @@ inbox/*
 !inbox/README.txt
 .env
 .mh_wheel/
+coordinator/data/

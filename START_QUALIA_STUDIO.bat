@@ -5,7 +5,7 @@ cd /d "%~dp0"
 echo.
 echo  ================================================================
 echo    QUALIA STUDIO  -  one-click launcher
-echo    Opens in its own desktop window (engine on 127.0.0.1:8765)
+echo    Opens in its own desktop window (engine on 127.0.0.1:8717)
 echo  ================================================================
 echo.
 
@@ -62,9 +62,11 @@ echo  [2/4] Packages already installed (works offline).
 echo  [3/4] Registering the QUALIA Blender add-on ...
 "%PYEXE%" qualia_local_bridge.py --install-addon
 
-echo  [4/4] Starting QUALIA Studio ...
+echo  [4/4] Starting the Coordinator ^& App Broker (127.0.0.1:8700, minimized) and QUALIA Studio ...
+start "Coordinator & App Broker" /min "%PYEXE%" coordinator\broker_server_v2.py --no-browser
 echo.
-echo        Close the QUALIA Studio window to stop everything.
+echo        Close the QUALIA Studio window to stop the studio.
+echo        The broker keeps running in its own minimized window; close that window to stop it.
 echo.
 "%PYEXE%" qualia_local_bridge.py %*
 echo.

@@ -2,7 +2,7 @@
 """
 QUALIA LOCAL BRIDGE
 ===================
-One local orchestrator on http://127.0.0.1:8765 that connects:
+One local orchestrator on http://127.0.0.1:8717 (cloud: /svc/factory) that connects:
 
     Dashboard (GET /)  <->  ComfyUI (127.0.0.1:8188)  <->  Trellis 3D workflow  <->  Blender
 
@@ -12,10 +12,17 @@ Micro-APIs
     POST /api/v1/marvelous-svg  black-on-white pattern sheet -> closed-spline .svg for Marvelous Designer / CLO3D
     WS   /api/v1/blender-live   live sliders / presets / creature limbs / garment attachments  <-> Blender add-on
     GET  /                      dashboard
+    GET  /api/v1/ping           light health check used by the Coordinator & App Broker watchdog (1 Hz)
 Extras
     POST /api/v1/night-shift/start   unattended overnight design batch (resumable queue)
     GET  /studio                     the full QUALIA web studio (pre-built)
     legacy /health /api/slice /api/extrude /api/floorplan /api/pbr /api/store /api/batch  (server/asset_compiler_server.py)
+
+Port: 8717 is this app's fixed slot in the ecosystem port map (coordinator/port_map.json). It used to be 8765,
+which several apps fought over. A saved config that still says 8765 is moved to 8717 automatically, and on the
+first start after the move the studio project stored under the old address is carried over once.
+When the Coordinator & App Broker (127.0.0.1:8700) is running, this engine registers with it and reports
+finished jobs on its bus; when it is not running, nothing changes.
 
 Everything runs on this PC. No internet is needed after the first setup. When ComfyUI is not
 running, slicing, SVG tracing, the Blender bridge and a local relief-mesh 3D fallback still work.
@@ -100,9 +107,14 @@ SLOT_SIZE_M = {
 }
 GREY = (128, 128, 128)  # #808080 (same in BGR)
 
+ENGINE_PORT = 8717   # ecosystem port map slot "factory" (cloud path /svc/factory)
+LEGACY_PORT = 8765   # retired: collided with other apps
+LEGACY_MARKER = DATA / "legacy_port_migration.json"
+LEGACY_PROJECT = DATA / "legacy_project.json"
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "host": "127.0.0.1",
-    "port": 8765,
+    "port": 8717,
     "comfy_url": "http://127.0.0.1:8188",
     "trellis_workflow": "3d_pixel3d_trellis2",
     "flux_edit_workflow": "",
@@ -114,6 +126,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "cell_retries": 2,
     "allow_3d_fallback": True,
     "pattern_sheet_height_mm": 1500,
+    "broker_url": "http://127.0.0.1:8700",  # Coordinator & App Broker; "" turns the link off
 }
 
 
@@ -130,6 +143,15 @@ def load_config() -> dict[str, Any]:
             print(f"[config] could not parse {CONFIG_PATH.name}: {e} (using defaults, file left untouched)")
     else:
         CONFIG_PATH.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    if int(cfg.get("port") or 0) == LEGACY_PORT:  # move a saved legacy port to the ecosystem slot (only that key)
+        cfg["port"] = ENGINE_PORT
+        try:
+            cur = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            cur["port"] = ENGINE_PORT
+            CONFIG_PATH.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+            print(f"[config] moved the engine from port {LEGACY_PORT} to {ENGINE_PORT} (ecosystem port map)")
+        except Exception:
+            pass
     # optional .env passthrough (read-only): existing API keys stay where they are
     env = ROOT / ".env"
     if env.exists():
@@ -1624,6 +1646,94 @@ class Hub:
 
 
 HUB = Hub()
+
+
+class BrokerLink:
+    """Keeps this engine registered with the Coordinator & App Broker and forwards job events to its bus.
+    Best effort: when the broker is not running, every call is a quiet no-op and the engine works as before."""
+
+    SLUG = "factory"
+
+    def __init__(self) -> None:
+        self.url = ""
+        self.port = ENGINE_PORT
+        self.state = "off"
+        self.last_error = ""
+        self.outbox: "list[dict[str, Any]]" = []
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.thread: Optional[threading.Thread] = None
+
+    def start(self, port: int) -> None:
+        self.url = (os.environ.get("BROKER_URL") or str(CFG.get("broker_url") or "")).rstrip("/")
+        self.port = port
+        if not self.url or self.thread:
+            return
+        self.state = "connecting"
+        self.thread = threading.Thread(target=self._loop, daemon=True, name="qualia-broker-link")
+        self.thread.start()
+
+    def _post(self, path: str, body: dict[str, Any], timeout: float = 2.0) -> dict[str, Any]:
+        headers = {"Content-Type": "application/json"}
+        tok = os.environ.get("BROKER_TOKEN", "")
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        data = json.dumps(body, default=str).encode()
+        if requests is not None:
+            r = requests.post(self.url + path, data=data, headers=headers, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        import urllib.request
+        req = urllib.request.Request(self.url + path, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (local broker URL from config)
+            return json.loads(resp.read())
+
+    def registration(self) -> dict[str, Any]:
+        return {
+            "slug": self.SLUG, "port": self.port, "name": "QUALIA Master Game Asset Factory", "version": VERSION, "pid": os.getpid(),
+            "health_path": "/api/v1/ping",
+            "capabilities": ["image-slicer", "trellis-3d", "marvelous-svg", "blender-live", "night-shift", "studio"],
+        }
+
+    def _loop(self) -> None:
+        next_reg = 0.0
+        while True:
+            now = time.time()
+            try:
+                if now >= next_reg:
+                    self._post("/api/v1/register", self.registration())
+                    next_reg = now + 15
+                    if self.state != "online":
+                        self.state, self.last_error = "online", ""
+                with self.lock:
+                    batch, self.outbox = self.outbox, []
+                for i, msg in enumerate(batch):
+                    try:
+                        self._post("/api/v1/publish", msg)
+                    except Exception:
+                        with self.lock:  # keep what was not sent, in order
+                            self.outbox[:0] = batch[i:]
+                        raise
+            except Exception as e:
+                self.state = "offline"
+                self.last_error = f"{e.__class__.__name__}"
+                next_reg = now + 5
+            self.wake.wait(5 if self.state != "online" else 15)
+            self.wake.clear()
+
+    def publish(self, topic: str, data: Any) -> None:
+        if not self.thread:
+            return
+        with self.lock:
+            self.outbox.append({"topic": topic, "data": data, "origin": self.SLUG})
+            del self.outbox[:-200]  # broker down for a long time: keep the newest 200
+        self.wake.set()
+
+    def summary(self) -> dict[str, Any]:
+        return {"url": self.url or None, "state": self.state, "error": self.last_error, "queued": len(self.outbox)}
+
+
+BROKER = BrokerLink()
 JOBS: dict[str, dict[str, Any]] = {}
 POOL = ThreadPoolExecutor(max_workers=2)
 
@@ -1662,6 +1772,8 @@ def run_job(job: dict[str, Any], fn: Callable[[dict[str, Any]], dict[str, Any]])
             (JOBS_DIR / f"{job['id']}.json").write_text(json.dumps({k: v for k, v in job.items()}, indent=1, default=str), encoding="utf-8")
         except Exception:
             pass
+        BROKER.publish(f"factory.job.{job['status']}", {"job_id": job["id"], "kind": job.get("kind"), "title": job.get("title"),
+                                                         "error": job.get("error")})
 
     POOL.submit(_run)
 
@@ -2043,7 +2155,7 @@ def build_app():
             "rembg": {"installed": _REMBG.get("module") is not None if _REMBG["checked"] else None, "note": _REMBG.get("error", "")},
             "legacy_api": legacy, "studio": STUDIO_DIR.exists(),
             "night_shift": NIGHT.summary(), "slots": SLOTS, "styles": {k: v["label"] for k, v in STYLES.items()},
-            "export_dir": str(ASSETS), "opencv": cv2.__version__,
+            "export_dir": str(ASSETS), "opencv": cv2.__version__, "broker": BROKER.summary(),
         }
 
     @app.get("/health")
@@ -2053,6 +2165,41 @@ def build_app():
     @app.get("/api/v1/status")
     def api_status() -> dict[str, Any]:
         return status()
+
+    @app.get("/api/v1/ping")
+    def ping() -> dict[str, Any]:
+        """Cheap liveness check (no ComfyUI / Blender probing) for the broker watchdog."""
+        return {"status": "ok", "service": "factory", "version": VERSION, "port": CFG["port"]}
+
+    # ── one-time carry-over of the studio project saved under the old :8765 address ──
+    @app.post("/api/v1/project/legacy")
+    async def legacy_project_store(request: Request) -> dict[str, Any]:
+        raw = await request.body()
+        if not raw:
+            LEGACY_MARKER.write_text(json.dumps({"status": "empty", "at": time.time()}), encoding="utf-8")
+            return {"ok": True, "status": "empty"}
+        try:
+            json.loads(raw)
+        except Exception:
+            raise HTTPException(400, "project must be JSON")
+        tmp = LEGACY_PROJECT.with_suffix(".tmp")
+        tmp.write_bytes(raw)
+        tmp.replace(LEGACY_PROJECT)
+        LEGACY_MARKER.write_text(json.dumps({"status": "captured", "bytes": len(raw), "at": time.time()}), encoding="utf-8")
+        return {"ok": True, "status": "captured", "bytes": len(raw)}
+
+    @app.get("/api/v1/project/legacy")
+    def legacy_project_get():
+        if not LEGACY_PROJECT.exists():
+            raise HTTPException(404, "no legacy project waiting")
+        return FileResponse(str(LEGACY_PROJECT), media_type="application/json")
+
+    @app.post("/api/v1/project/legacy/ack")
+    def legacy_project_ack() -> dict[str, Any]:
+        if LEGACY_PROJECT.exists():
+            LEGACY_PROJECT.replace(LEGACY_PROJECT.with_name("legacy_project.imported.json"))
+        LEGACY_MARKER.write_text(json.dumps({"status": "imported", "at": time.time()}), encoding="utf-8")
+        return {"ok": True}
 
     @app.get("/", response_class=HTMLResponse)
     def studio_index():
@@ -2373,7 +2520,7 @@ def build_app():
 
     @app.get("/studio")
     def studio_compat():
-        return RedirectResponse("/")
+        return RedirectResponse("./")  # relative, so it also works behind the cloud gateway at /svc/factory/
     if (STUDIO_DIR / "app").exists():
         app.mount("/app", StaticFiles(directory=str(STUDIO_DIR / "app")), name="studio_app")
     return app
@@ -2497,6 +2644,7 @@ def main() -> None:
     print(f"  Studio    : {url}/studio")
     print(f"  ComfyUI   : {COMFY.url}  ({'online' if COMFY.alive() else 'not running yet - start it any time'})")
     print(f"  Output    : {ASSETS}")
+    print(f"  Broker    : {CFG.get('broker_url') or 'off'}  (Coordinator & App Broker, optional)")
     print("=" * 66)
     if args.night_shift:
         def _kick() -> None:
@@ -2504,16 +2652,82 @@ def main() -> None:
             NIGHT.plan(INBOX, ["cyberpunk", "hell", "clean", "super_scifi", "causality", "qualia"], 2, 10, False, True, False, "", 300)
             NIGHT.start()
         threading.Thread(target=_kick, daemon=True).start()
+    BROKER.start(args.port)
     if args.no_browser or not CFG.get("open_browser", True):
         uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
         return
-    if not args.browser and run_desktop_window(app, args.host, args.port, url):
+    first_url = start_legacy_migration(args.port) or url
+    if not args.browser and run_desktop_window(app, args.host, args.port, url, first_url):
         return
-    threading.Timer(1.5, lambda: webbrowser.open(url)).start()
+    threading.Timer(1.5, lambda: webbrowser.open(first_url)).start()
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
-def run_desktop_window(app, host: str, port: int, url: str) -> bool:
+MIGRATE_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>QUALIA Studio - moving</title>
+<style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0B0D12;color:#e7eaf0;font:15px system-ui,sans-serif}</style>
+</head><body><div id="m">Moving your QUALIA Studio project to its new address&hellip;</div><script>
+(function () {
+  var NEXT = "__NEXT__", ENGINE = "__ENGINE__";
+  function done(msg) { document.getElementById('m').textContent = msg; setTimeout(function () { location.replace(NEXT); }, 400); }
+  function send(body) {
+    return fetch(ENGINE + '/api/v1/project/legacy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body || '' });
+  }
+  var req;
+  try { req = indexedDB.open('qualia-asset-factory', 1); } catch (e) { send('').then(function () { done('Nothing to move.'); }); return; }
+  req.onupgradeneeded = function () { req.result.createObjectStore('kv'); };
+  req.onerror = function () { send('').finally(function () { done('Nothing to move.'); }); };
+  req.onsuccess = function () {
+    var get = req.result.transaction('kv', 'readonly').objectStore('kv').get('qualia-project-v1');
+    get.onsuccess = function () {
+      var raw = get.result;
+      send(raw || '').then(function (r) { done(raw && r.ok ? 'Project moved.' : 'Nothing to move.'); })
+        .catch(function () { done('Could not move the project; opening the studio.'); });
+    };
+    get.onerror = function () { send('').finally(function () { done('Nothing to move.'); }); };
+  };
+})();
+</script></body></html>"""
+
+
+def start_legacy_migration(engine_port: int) -> Optional[str]:
+    """First start after the move from :8765: serve one tiny page on the old address. It reads the studio project the
+    browser stored for that address and hands it to the engine on the new port, then forwards to the studio.
+    Returns the page URL, or None when there is nothing to do."""
+    if engine_port == LEGACY_PORT or LEGACY_MARKER.exists():
+        return None
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    page = MIGRATE_HTML.replace("__NEXT__", f"http://127.0.0.1:{engine_port}/").replace("__ENGINE__", f"http://127.0.0.1:{engine_port}").encode()
+
+    class _Page(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(page)
+
+        def log_message(self, *a: Any) -> None:
+            pass
+
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", LEGACY_PORT), _Page)
+    except OSError:  # something else owns 8765 now: skip, the studio simply starts with a fresh project
+        return None
+
+    def _serve() -> None:
+        t_end = time.time() + 900
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        while time.time() < t_end and not LEGACY_MARKER.exists():
+            time.sleep(0.5)
+        time.sleep(2)
+        srv.shutdown()
+        srv.server_close()
+
+    threading.Thread(target=_serve, daemon=True, name="qualia-legacy-migration").start()
+    return f"http://127.0.0.1:{LEGACY_PORT}/migrate"
+
+
+def run_desktop_window(app, host: str, port: int, url: str, open_url: Optional[str] = None) -> bool:
     """QUALIA Studio as a native desktop window (Edge WebView2 on Windows). The engine runs in a
     background thread and stops when the window is closed. Returns False if no native window is available."""
     try:
@@ -2531,11 +2745,11 @@ def run_desktop_window(app, host: str, port: int, url: str) -> bool:
         except Exception:
             time.sleep(0.1)
     try:
-        webview.create_window("QUALIA Studio", url, width=1680, height=1020, min_size=(1100, 700), background_color="#0B0D12", text_select=True)
+        webview.create_window("QUALIA Studio", open_url or url, width=1680, height=1020, min_size=(1100, 700), background_color="#0B0D12", text_select=True)
         webview.start(private_mode=False)
     except Exception as e:
         print(f"[QUALIA] desktop window unavailable ({e.__class__.__name__}: {e}); opening the browser instead")
-        webbrowser.open(url)
+        webbrowser.open(open_url or url)
         t.join()
         return True
     server.should_exit = True

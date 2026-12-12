@@ -3,6 +3,8 @@
 import type { PersistStorage, StateStorage, StorageValue } from 'zustand/middleware';
 
 const DB = 'qualia-asset-factory';
+/** zustand persist key of the whole studio project */
+export const PROJECT_KEY = 'qualia-project-v1';
 const STORE = 'kv';
 const memory = new Map<string, string>();
 

@@ -10,8 +10,9 @@
     "typecheck": "tsc -b --noEmit",
     "preview": "vite preview",
     "server": "python3 server/asset_compiler_server.py",
-    "build:studio": "tsc -b && vite build --outDir studio_dist --base / --assetsDir app --emptyOutDir",
-    "bridge": "python3 qualia_local_bridge.py"
+    "build:studio": "tsc -b && vite build --outDir studio_dist --base ./ --assetsDir app --emptyOutDir",
+    "bridge": "python3 qualia_local_bridge.py",
+    "broker": "python3 coordinator/broker_server_v2.py"
   },
   "dependencies": {
     "delaunator": "^5.0.1",

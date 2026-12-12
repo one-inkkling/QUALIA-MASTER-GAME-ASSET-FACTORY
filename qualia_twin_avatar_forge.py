@@ -13,7 +13,7 @@ Single-file add-on. Adds a `QUALIA FORGE` tab to the 3D Viewport N-panel with:
                             1-click FBX animation retarget with phase-offset gait for extra limbs;
                             game-ready FBX / GLB export
 
-It stays connected to the QUALIA Local Bridge (http://127.0.0.1:8765) through a background
+It stays connected to the QUALIA Local Bridge (http://127.0.0.1:8717) through a background
 socket thread drained by a `bpy.app.timers` callback, so sliders moved in the web dashboard and
 freshly generated Trellis garments show up in Blender immediately.
 """
@@ -3420,7 +3420,7 @@ class BridgeClient(threading.Thread):
     """Minimal RFC 6455 WebSocket client on the standard library (Blender ships no websocket
     package), with an HTTP polling fallback. Never touches bpy: it only fills queues."""
 
-    def __init__(self, host="127.0.0.1", port=8765):
+    def __init__(self, host="127.0.0.1", port=8717):
         super().__init__(daemon=True, name="qualia-bridge")
         self.host, self.port = host, port
         self.inbox, self.outbox = queue.Queue(), queue.Queue()
@@ -3594,7 +3594,14 @@ _client = {"obj": None}
 def bridge_connect(context=None):
     p = _props(context)
     bridge_disconnect()
-    c = BridgeClient(p.bridge_host, p.bridge_port)
+    port = p.bridge_port
+    if port == 8765:  # .blend files saved before the engine moved to its ecosystem port
+        port = 8717
+        try:
+            p.bridge_port = port
+        except Exception:  # read-only context: connect to the new port anyway
+            pass
+    c = BridgeClient(p.bridge_host, port)
     c.start()
     _client["obj"] = c
     if not bpy.app.timers.is_registered(_pump):
@@ -3943,7 +3950,7 @@ class QualiaWardrobeItem(bpy.types.PropertyGroup):
 
 class QualiaProps(bpy.types.PropertyGroup):
     bridge_host: StringProperty(name="Host", default="127.0.0.1")
-    bridge_port: IntProperty(name="Port", default=8765, min=1, max=65535)
+    bridge_port: IntProperty(name="Port", default=8717, min=1, max=65535)
     auto_attach: BoolProperty(name="Auto-wear new Trellis garments", default=True)
     show_gizmos: BoolProperty(name="Viewport grab gizmos", default=True)
     # human

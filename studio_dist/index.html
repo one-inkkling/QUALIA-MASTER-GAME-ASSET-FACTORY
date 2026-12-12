@@ -5,12 +5,23 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>QUALIA Asset Factory</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><polygon points='16,2 30,16 16,30 2,16' fill='%23ffcf3f'/><polygon points='16,9 23,16 16,23 9,16' fill='%23101318'/></svg>" />
-    <script type="module" crossorigin src="/app/index-DRLEYXAC.js"></script>
-    <link rel="modulepreload" crossorigin href="/app/three-CZQj3E_M.js">
-    <link rel="modulepreload" crossorigin href="/app/csg-DR0a_EiG.js">
-    <link rel="stylesheet" crossorigin href="/app/index-DjwUiiIV.css">
+    <script type="module" crossorigin src="./app/index-qOI9nET8.js"></script>
+    <link rel="stylesheet" crossorigin href="./app/index-DjwUiiIV.css">
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // Coordinator & App Broker Host-AI panel (right edge). Local: 127.0.0.1:8700, cloud: /svc/broker.
+      // If the broker is not running nothing appears and the studio works as before.
+      (function () {
+        var cloud = location.pathname.indexOf('/svc/factory') === 0;
+        var s = document.createElement('script');
+        s.src = (cloud ? location.origin + '/svc/broker' : 'http://127.0.0.1:8700') + '/sdk/broker-host-ai.js';
+        s.defer = true;
+        s.setAttribute('data-app', 'factory');
+        s.onerror = function () { s.remove(); };
+        document.body.appendChild(s);
+      })();
+    </script>
   </body>
 </html>

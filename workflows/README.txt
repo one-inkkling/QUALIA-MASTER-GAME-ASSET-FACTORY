@@ -5,7 +5,7 @@ Put your own ComfyUI workflows here so the bridge runs YOUR graphs (models, LoRA
 How (one time per workflow):
   1. Open the workflow in ComfyUI.
   2. Menu: Workflow -> Export (API).
-  3. Drop the saved .json onto the "Setup" box of the dashboard (http://127.0.0.1:8765),
+  3. Drop the saved .json onto the "Setup" box of the dashboard (http://127.0.0.1:8717),
      or copy it into this folder.
 
 Which file is used for what (matched by file name):

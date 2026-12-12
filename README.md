@@ -11,8 +11,16 @@
    *F · Avatar Forge* drives the Blender human and creatures live. For hundreds of designs overnight, put photos in `inbox/`
    and double-click **`START_NIGHT_SHIFT.bat`**.
 
-Everything lives in one program: QUALIA Studio (tabs A–F) plus its local engine (`qualia_local_bridge.py`) and the Blender
-add-on (`qualia_twin_avatar_forge.py`). Nothing goes to the internet; generated files land in `assets/`.
+Everything lives in one program: QUALIA Studio (tabs A–F) plus its local engine (`qualia_local_bridge.py`, now on
+**127.0.0.1:8717**) and the Blender add-on (`qualia_twin_avatar_forge.py`). Nothing goes to the internet; generated files land in `assets/`.
+
+### Ecosystem spine: Coordinator & App Broker (127.0.0.1:8700)
+`START_QUALIA_STUDIO.bat` also starts the **Coordinator & App Broker** in a minimized window (or run `START_COORDINATOR.bat`
+on its own). It gives every app in the ecosystem a fixed port (8700–8717, no more fights over 8765), checks their health once a
+second, restarts the ones it launched, links them on one message bus, and speaks MCP and A2A. Its dashboard is at
+http://127.0.0.1:8700, and the **BROKER** tab on the right edge of the studio is the same panel every ecosystem app gets.
+The engine moved from 8765 to 8717: saved settings, `.blend` files and your studio project carry over by themselves on the
+first start. Cloud mirror: `docker-compose.cloud.yml`. Full details: [`docs/ECOSYSTEM_SPINE.md`](docs/ECOSYSTEM_SPINE.md).
 
 ### Blender: QUALIA FORGE tab (N-panel)
 - **AAA human**: artist-modelled base body (CC0 MakeHuman assets, `blender_assets/`) with 163-bone game skeleton,
@@ -80,14 +88,14 @@ Press **⚡ WORK** and every queued inbox item and every `Idea` asset runs throu
 | ComfyUI | `http://127.0.0.1:8188` | Start with `--enable-cors-header "*"`. Templates (`src/services/comfyWorkflows.ts`): Text→Concept, Sketch→Render (ControlNet scribble), Seamless PBR, Image→3D (Hunyuan3D-2 core nodes, TripoSR). Uses `/upload/image` → `/prompt` → `/history` → `/view`. |
 | Unreal Engine 5 MCP | `http://127.0.0.1:8000/mcp` | JSON-RPC 2.0 over streamable HTTP: `initialize` → `tools/list` → `tools/call`. Sends the GLB path (plus base64 when < 8 MB) and the Objective Information JSON. Supports `import_asset`, `spawn_actor` or `execute_python` (it generates an `unreal.AssetImportTask` script). |
 | LLM | `http://127.0.0.1:11434/v1` | Any OpenAI-compatible server (Ollama, LM Studio, vLLM). Used for flavor text and lore. |
-| Python compiler | `http://127.0.0.1:8765` | `server/asset_compiler_server.py`, see below. |
+| Python compiler | `http://127.0.0.1:8717` | `server/asset_compiler_server.py`, see below (built into the local engine too). |
 
 ## Python companion (`/server`)
 
 ```bash
 cd server
 pip install -r requirements.txt
-python asset_compiler_server.py                                    # FastAPI on :8765
+python asset_compiler_server.py                                    # FastAPI on :8717
 python asset_compiler_server.py --batch ./sketches --out ./exports # headless batch
 ```
 

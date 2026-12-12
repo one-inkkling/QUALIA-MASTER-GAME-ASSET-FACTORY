@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coordinator & App Broker</title>
+<style>
+  :root { --bg:#0b0e14; --panel:#121722; --line:#232b3a; --text:#e7eaf0; --dim:#8b94a5; --up:#34d399; --down:#f87171; --unk:#3a4252; --accent:#60a5fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 ui-sans-serif,system-ui,"Segoe UI",sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:14px 20px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; font-weight:650; }
+  .pill { font-size:12px; color:var(--dim); border:1px solid var(--line); border-radius:999px; padding:3px 10px; white-space:nowrap; }
+  .pill b { color:var(--text); font-weight:600; }
+  main { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:16px; padding:16px 20px; padding-right:56px; }
+  @media (max-width: 980px) { main { grid-template-columns:1fr; padding-right:20px; } }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:10px; min-width:0; }
+  section h2 { font-size:12px; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:0; padding:10px 14px; border-bottom:1px solid var(--line); font-weight:600; }
+  #graph { width:100%; height:auto; display:block; }
+  .node circle { stroke:#0b0e14; stroke-width:2; }
+  .node text { fill:var(--text); font-size:11px; }
+  .node .port { fill:var(--dim); font-size:10px; font-family:ui-monospace,Consolas,monospace; }
+  .node { cursor:pointer; }
+  .edge { stroke:var(--line); stroke-width:1.2; }
+  .edge.up { stroke:#1f6f55; }
+  .pulse { fill:var(--accent); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--dim); font-weight:500; font-size:12px; }
+  td.name { white-space:normal; }
+  td.mono, .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--unk); vertical-align:middle; }
+  .dot.up { background:var(--up); } .dot.down { background:var(--down); } .dot.offline { background:#3a4252; }
+  a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+  button { background:#1e293b; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:3px 9px; cursor:pointer; font:inherit; font-size:12px; }
+  button:hover { border-color:var(--accent); }
+  .scroll { max-height:420px; overflow:auto; }
+  #feed div { font-family:ui-monospace,Consolas,monospace; font-size:12px; padding:3px 14px; border-bottom:1px dotted var(--line); word-break:break-all; }
+  #feed .t { color:#7dd3fc; } #feed .time { color:var(--dim); }
+  .brand { font-size:10px; padding:1px 6px; border-radius:4px; border:1px solid var(--line); color:var(--dim); }
+  .brand.qualia { color:#f0abfc; border-color:#6b2f74; } .brand.world_seed { color:#86efac; border-color:#215c3a; }
+  .full { grid-column:1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Coordinator &amp; App Broker</h1>
+  <span class="pill">services up <b id="upCount">–</b></span>
+  <span class="pill">bus clients <b id="busCount">–</b></span>
+  <span class="pill">watchdog <b id="hz">–</b></span>
+  <span class="pill">cloud <b id="cloud">–</b></span>
+  <span class="pill">node <b id="node" class="mono">–</b></span>
+</header>
+<main>
+  <section>
+    <h2>Topology</h2>
+    <svg id="graph" viewBox="0 0 900 560" role="img" aria-label="Service topology"></svg>
+  </section>
+  <section>
+    <h2>Bus</h2>
+    <div id="feed" class="scroll"></div>
+  </section>
+  <section class="full">
+    <h2>Port map</h2>
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>Port</th><th>Cloud path</th><th>Service</th><th>Area</th><th>Latency</th><th></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+</main>
+<script>
+'use strict';
+// every URL is relative so the page works at 127.0.0.1:8700/ and at https://<domain>/svc/broker/
+const BASE = new URL('.', location.href).href.replace(/\/$/, '');
+const CLOUD = !/^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+const svgNS = 'http://www.w3.org/2000/svg';
+const graph = document.getElementById('graph');
+const W = 900, H = 560, CX = W / 2, CY = H / 2, R = 220;
+let services = [];
+const nodes = new Map(); // slug -> {g, circle, x, y, edge}
+
+function h(tag, attrs, parent) {
+  const e = document.createElementNS(svgNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+const href = (s) => (CLOUD && s.cloud_url) ? s.cloud_url : s.local_url;
+const color = (st) => st === 'up' ? 'var(--up)' : st === 'down' ? 'var(--down)' : 'var(--unk)'; // offline / unknown: grey
+
+function layout() {
+  graph.textContent = '';
+  nodes.clear();
+  const edges = h('g', {}, graph);
+  const others = services.filter((s) => s.slug !== 'broker');
+  others.forEach((s, i) => {
+    const a = -Math.PI / 2 + (i / others.length) * Math.PI * 2;
+    const x = CX + R * Math.cos(a), y = CY + R * Math.sin(a);
+    const edge = h('line', { x1: CX, y1: CY, x2: x, y2: y, class: 'edge' }, edges);
+    const g = h('g', { class: 'node', transform: `translate(${x},${y})` }, graph);
+    const circle = h('circle', { r: 11, fill: color(s.status) }, g);
+    // labels sit outside the ring: left/right of side nodes, above/below the nodes near the top and bottom
+    const cos = Math.cos(a), sin = Math.sin(a);
+    const vertical = Math.abs(cos) < 0.35;
+    const anchor = Math.abs(cos) < 0.05 ? 'middle' : cos > 0 ? 'start' : 'end'; // near-vertical pairs fan outwards
+    const lx = vertical ? 0 : cos > 0 ? 16 : -16;
+    const ly = vertical ? (sin < 0 ? -30 : 24) : -1;
+    const label = h('text', { x: lx, y: ly, 'text-anchor': anchor }, g);
+    label.textContent = s.name.length > 26 ? s.name.slice(0, 25) + '…' : s.name;
+    const port = h('text', { x: lx, y: ly + 13, 'text-anchor': anchor, class: 'port' }, g);
+    port.textContent = ':' + s.port + '  ' + s.cloud_path;
+    const title = h('title', {}, g); title.textContent = `${s.name}\n${s.domain}\n${s.status}${s.note ? ' · ' + s.note : ''}`;
+    g.addEventListener('click', () => window.open(href(s), '_blank', 'noopener'));
+    nodes.set(s.slug, { g, circle, x, y, edge, title });
+  });
+  const b = services.find((s) => s.slug === 'broker');
+  const g = h('g', { class: 'node', transform: `translate(${CX},${CY})` }, graph);
+  h('circle', { r: 30, fill: '#1d4ed8' }, g);
+  const t1 = h('text', { y: 4, 'text-anchor': 'middle', style: 'font-weight:600' }, g); t1.textContent = ':8700';
+  const t2 = h('text', { y: 48, 'text-anchor': 'middle' }, g); t2.textContent = b ? 'Coordinator & App Broker' : 'broker';
+  nodes.set('broker', { g, x: CX, y: CY });
+}
+
+function paint() {
+  for (const s of services) {
+    const n = nodes.get(s.slug);
+    if (!n || !n.circle) continue;
+    n.circle.setAttribute('fill', color(s.status));
+    n.edge.setAttribute('class', 'edge' + (s.status === 'up' ? ' up' : ''));
+    n.title.textContent = `${s.name}\n${s.domain}\n${s.status}${s.note ? ' · ' + s.note : ''}`;
+  }
+  const rows = document.getElementById('rows');
+  rows.textContent = '';
+  for (const s of services) {
+    const tr = document.createElement('tr');
+    const cell = (html, cls) => { const td = document.createElement('td'); if (cls) td.className = cls; td.append(...html); tr.appendChild(td); return td; };
+    const dot = document.createElement('span'); dot.className = 'dot ' + s.status; dot.title = s.status + (s.note ? ' · ' + s.note : '');
+    cell([dot]);
+    cell([':' + s.port], 'mono');
+    cell([s.cloud_path], 'mono');
+    const a = document.createElement('a'); a.href = href(s); a.target = '_blank'; a.rel = 'noopener'; a.textContent = s.name;
+    const brand = document.createElement('span'); brand.className = 'brand ' + s.brand; brand.textContent = s.brand === 'world_seed' ? 'World Seed' : s.brand === 'qualia' ? 'QUALIA' : '';
+    cell(s.brand === 'standalone' ? [a] : [a, ' ', brand], 'name');
+    cell([s.domain]);
+    cell([s.latency_ms == null ? '–' : s.latency_ms + ' ms'], 'mono');
+    const actions = cell([]);
+    if (s.launchable && s.status !== 'up') {
+      const btn = document.createElement('button'); btn.textContent = 'Launch';
+      btn.onclick = () => post('/api/v1/launch/' + s.slug).then((r) => log('launch', r));
+      actions.append(btn);
+    } else if (s.supervised && s.supervised.alive) {
+      const btn = document.createElement('button'); btn.textContent = 'Stop';
+      btn.onclick = () => post('/api/v1/stop/' + s.slug).then((r) => log('stop', r));
+      actions.append(btn);
+    }
+    rows.appendChild(tr);
+  }
+}
+
+function token() { return localStorage.getItem('broker_token') || ''; }
+function post(path, body) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (token()) headers.Authorization = 'Bearer ' + token();
+  return fetch(BASE + path, { method: 'POST', headers, body: JSON.stringify(body || {}) }).then((r) => r.json());
+}
+function log(what, r) { if (r && r.detail) alert(what + ': ' + r.detail); }
+
+async function poll() {
+  try {
+    const t = await (await fetch(BASE + '/api/v1/topology')).json();
+    const shape = t.services.map((s) => s.slug).join();
+    const changed = shape !== services.map((s) => s.slug).join();
+    services = t.services;
+    if (changed) layout();
+    paint();
+    document.getElementById('upCount').textContent = `${services.filter((s) => s.status === 'up').length} / ${services.length}`;
+    document.getElementById('busCount').textContent = t.bus.clients;
+    document.getElementById('hz').textContent = t.broker.watchdog_hz.toFixed(1) + ' Hz';
+    document.getElementById('cloud').textContent = t.cloud.state + (t.cloud.state === 'online' ? ` ↑${t.cloud.sent} ↓${t.cloud.received}` : '');
+    document.getElementById('node').textContent = t.broker.node;
+  } catch (e) {
+    document.getElementById('upCount').textContent = 'broker offline';
+  }
+}
+
+function pulse(origin) {
+  const n = nodes.get(origin);
+  if (!n || origin === 'broker') return;
+  const c = h('circle', { r: 4, class: 'pulse', cx: n.x, cy: n.y }, graph);
+  const t0 = performance.now();
+  (function step(now) {
+    const k = Math.min(1, (now - t0) / 600);
+    c.setAttribute('cx', n.x + (CX - n.x) * k);
+    c.setAttribute('cy', n.y + (CY - n.y) * k);
+    if (k < 1) requestAnimationFrame(step); else c.remove();
+  })(t0);
+}
+
+function feedLine(m) {
+  const feed = document.getElementById('feed');
+  const d = document.createElement('div');
+  const time = document.createElement('span'); time.className = 'time'; time.textContent = new Date(m.ts * 1000).toLocaleTimeString() + ' ';
+  const t = document.createElement('span'); t.className = 't'; t.textContent = m.topic;
+  d.append(time, t, ' ' + (m.origin || '') + ' ' + JSON.stringify(m.data).slice(0, 160));
+  feed.prepend(d);
+  while (feed.childNodes.length > 200) feed.lastChild.remove();
+}
+
+function bus() {
+  const u = BASE.replace(/^http/, 'ws') + '/bus' + (token() ? '?token=' + encodeURIComponent(token()) : '');
+  const ws = new WebSocket(u);
+  ws.onopen = () => { ws.send(JSON.stringify({ op: 'hello', role: 'ui', app: 'broker-dashboard' })); ws.send(JSON.stringify({ op: 'sub', topics: ['*'] })); };
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.op !== 'msg') return;
+    feedLine(m);
+    const slug = (m.data && m.data.slug) || (m.origin || '').split(':')[0];
+    pulse(services.some((s) => s.slug === slug) ? slug : (m.topic.split('.')[0]));
+    if (m.topic.startsWith('broker.service.')) poll();
+  };
+  ws.onclose = () => setTimeout(bus, 2000);
+}
+
+fetch(BASE + '/api/v1/bus/recent?limit=60').then((r) => r.json()).then((j) => j.messages.forEach(feedLine)).catch(() => {});
+poll();
+setInterval(poll, 1000);
+bus();
+</script>
+<script src="sdk/broker-host-ai.js" data-app="broker-dashboard" defer></script>
+</body>
+</html>

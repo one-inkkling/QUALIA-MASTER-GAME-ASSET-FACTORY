@@ -3,15 +3,16 @@
 import type { BridgeConfig, BridgeId, BridgeState } from '../types';
 import { buildWorkflow, type WorkflowId, type WorkflowParams } from './comfyWorkflows';
 import { bytesToBase64, dataUrlToBytes, sleep } from '../lib/util';
+import { engineBase, migrateLegacyUrl, servedByEngine } from './enginePort';
 
 export const DEFAULT_BRIDGES: BridgeConfig = {
   // inside the QUALIA desktop window ComfyUI is reached through the engine (no CORS flag needed)
-  comfyUrl: typeof location !== 'undefined' && location.port === '8765' ? `${location.origin}/comfy` : 'http://127.0.0.1:8188',
+  comfyUrl: servedByEngine() ? `${engineBase()}/comfy` : 'http://127.0.0.1:8188',
   unrealUrl: 'http://127.0.0.1:8000/mcp',
   llmUrl: 'http://127.0.0.1:11434/v1',
   llmModel: 'llama3.1',
   llmApiKey: '',
-  compilerUrl: 'http://127.0.0.1:8765',
+  compilerUrl: engineBase(),
   autoSubmitComfy: false,
   useLlm: true,
   usePythonCompiler: true,
@@ -19,6 +20,11 @@ export const DEFAULT_BRIDGES: BridgeConfig = {
   unrealContentPath: '/Game/Qualia',
   exportDir: './server/exports',
 };
+
+/** Bridge settings saved before the engine moved from :8765 to :8717. */
+export function migrateBridgeConfig(b: BridgeConfig): BridgeConfig {
+  return { ...b, comfyUrl: migrateLegacyUrl(b.comfyUrl), compilerUrl: migrateLegacyUrl(b.compilerUrl) };
+}
 
 export interface BridgeLogEntry {
   at: string;

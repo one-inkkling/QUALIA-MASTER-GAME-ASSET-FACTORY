@@ -12,7 +12,7 @@ bridge can import real file paths).
 
 Run:
     pip install -r requirements.txt
-    python asset_compiler_server.py                     # http://127.0.0.1:8765
+    python asset_compiler_server.py                     # http://127.0.0.1:8717
     python asset_compiler_server.py --port 9000
     python asset_compiler_server.py --batch ./sketches --out ./exports --mode auto
 
@@ -519,7 +519,7 @@ if FastAPI is not None:
 def main() -> None:
     ap = argparse.ArgumentParser(description="QUALIA Asset Compiler Server")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=8717)  # ecosystem port map slot "factory" (was 8765)
     ap.add_argument("--batch", help="process every image in this folder and exit")
     ap.add_argument("--out", default=str(EXPORT_DIR / "batch"))
     ap.add_argument("--mode", default="auto", choices=["auto", "sketch", "sheet", "floorplan"])

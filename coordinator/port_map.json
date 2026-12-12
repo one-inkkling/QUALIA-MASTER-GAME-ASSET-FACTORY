@@ -1,0 +1,27 @@
+{
+  "_doc": "Zero-collision port map. Local port and cloud path are locked together: 127.0.0.1:<port>  <->  https://<domain><cloud_path>. Ports 8700-8716 come from the Master Ecosystem dossier (Section 2). 8717 is the last slot of the dossier's reserved 8701-8717 block and is given to the QUALIA Master Game Asset Factory, which used to sit on the colliding legacy port 8765.",
+  "reserved_range": [8700, 8717],
+  "dynamic_range": [8718, 8799],
+  "legacy_ports": [8765],
+  "services": [
+    {"n": 1,  "slug": "broker",    "port": 8700, "cloud_path": "/svc/broker",    "name": "Coordinator & App Broker v2.0",              "domain": "Workstation Utility",          "brand": "standalone"},
+    {"n": 2,  "slug": "capsules",  "port": 8701, "cloud_path": "/svc/capsules",  "name": "Aurora-3D Capsule & QR Forge",               "domain": "Cross-OS / Mobile",            "brand": "standalone"},
+    {"n": 3,  "slug": "axiom",     "port": 8702, "cloud_path": "/svc/axiom",     "name": "Axiom-Node v2.0 + Blender Bridge",           "domain": "Concept & Mesh Compiler",      "brand": "qualia"},
+    {"n": 4,  "slug": "meddling",  "port": 8703, "cloud_path": "/svc/meddling",  "name": "Meddling Kids v5.0",                         "domain": "Forensic Book Codex",          "brand": "standalone"},
+    {"n": 5,  "slug": "synapse",   "port": 8704, "cloud_path": "/svc/synapse",   "name": "Pro-Slate & Pro-Synapse Studio",             "domain": "Wacom + Fold 4",               "brand": "standalone"},
+    {"n": 6,  "slug": "trinity",   "port": 8705, "cloud_path": "/svc/trinity",   "name": "CC-Trinity Cloud Creative Suite",            "domain": "PS + AI + 3D/VR/AR",           "brand": "standalone"},
+    {"n": 7,  "slug": "cad",       "port": 8706, "cloud_path": "/svc/cad",       "name": "Plasticity-Maya Hybrid CAD",                 "domain": "NURBS B-Rep Studio",           "brand": "standalone"},
+    {"n": 8,  "slug": "citygen",   "port": 8707, "cloud_path": "/svc/citygen",   "name": "City & Signage Architect + Mutual GeoNodes", "domain": "World Seed / Blender",         "brand": "world_seed"},
+    {"n": 9,  "slug": "motion",    "port": 8708, "cloud_path": "/svc/motion",    "name": "Polaroid-Wire Forge & MotionBricks",         "domain": "QUALIA Combat Anim",           "brand": "qualia"},
+    {"n": 10, "slug": "brawler",   "port": 8709, "cloud_path": "/svc/brawler",   "name": "QUALIA AR Holo-Brawler & Toy Forge",         "domain": "PS2/PSP Cross-ISO",            "brand": "qualia"},
+    {"n": 11, "slug": "genome",    "port": 8710, "cloud_path": "/svc/genome",    "name": "World Seed // Genome-Sigil Unwrapper",       "domain": "Character DNA API",            "brand": "world_seed"},
+    {"n": 12, "slug": "relief",    "port": 8711, "cloud_path": "/svc/relief",    "name": "2.5D Stereoscopic Half-Print & Wearable Forge", "domain": "ComfyUI / Relief CAD",     "brand": "standalone"},
+    {"n": 13, "slug": "soma",      "port": 8712, "cloud_path": "/svc/soma",      "name": "Soma-Provision v1.0",                        "domain": "Meal, Sourcing & Budget",      "brand": "standalone"},
+    {"n": 14, "slug": "neuro",     "port": 8713, "cloud_path": "/svc/neuro",     "name": "Neuro-Leap Telekinesis & OS Deck",           "domain": "BCI + Ultraleap",              "brand": "standalone"},
+    {"n": 15, "slug": "aegis",     "port": 8714, "cloud_path": "/svc/aegis",     "name": "Aegis-Pulse & Stratagem-Forge",              "domain": "Behavioral & War-Room",        "brand": "standalone"},
+    {"n": 16, "slug": "hq",        "port": 8715, "cloud_path": "/svc/hq",        "name": "3D Autonomous Business HQ & Rapid Video Director", "domain": "Ops & Media Pipeline", "brand": "standalone"},
+    {"n": 17, "slug": "archdoc",   "port": 8716, "cloud_path": "/svc/archdoc",   "name": "Floorplan-to-3D v4.0 & MD-Lite v3.0",        "domain": "Arch & Docs",                  "brand": "standalone"},
+    {"n": 18, "slug": "factory",   "port": 8717, "cloud_path": "/svc/factory",   "name": "QUALIA Master Game Asset Factory",           "domain": "Game Asset Pipeline (this repo)", "brand": "qualia", "health_path": "/api/v1/ping",
+     "command": ["{python}", "qualia_local_bridge.py", "--no-browser"], "cwd": ".."}
+  ]
+}

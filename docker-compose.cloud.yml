@@ -1,0 +1,63 @@
+# Ecosystem cloud stack: TLS gateway + Coordinator & App Broker + QUALIA Master Game Asset Factory.
+# Every app keeps the same port as on your PC; the gateway publishes it at https://$DOMAIN/svc/<slug>/.
+#
+#   cp .env.example .env      # fill in DOMAIN, BROKER_TOKEN, GATEWAY_PASSWORD_HASH
+#   docker compose -f docker-compose.cloud.yml up -d --build
+#
+# Wave 2+ apps: add a service named after its slug in coordinator/port_map.json, listening on its port.
+# The gateway already routes /svc/<slug>/ to <slug>:<port> (deploy/Caddyfile is generated from the port map).
+name: ecosystem
+
+services:
+  gateway:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+      GATEWAY_USER: ${GATEWAY_USER:-admin}
+      GATEWAY_PASSWORD_HASH: ${GATEWAY_PASSWORD_HASH:?set GATEWAY_PASSWORD_HASH in .env (see .env.example)}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - broker
+
+  broker:
+    build:
+      context: .
+      dockerfile: coordinator/Dockerfile
+    restart: unless-stopped
+    environment:
+      BROKER_TOKEN: ${BROKER_TOKEN:?set BROKER_TOKEN in .env (see .env.example)}
+      BROKER_PUBLIC_ORIGIN: https://${DOMAIN:-localhost}
+    volumes:
+      - broker_data:/data
+    expose:
+      - "8700"
+
+  factory:
+    build:
+      context: .
+      dockerfile: deploy/factory.Dockerfile
+    restart: unless-stopped
+    environment:
+      BROKER_URL: http://broker:8700
+      BROKER_TOKEN: ${BROKER_TOKEN}
+      QUALIA_COMFY_URL: ${COMFY_URL:-}
+    volumes:
+      - factory_data:/data
+    expose:
+      - "8717"
+    depends_on:
+      - broker
+
+volumes:
+  caddy_data:
+  caddy_config:
+  broker_data:
+  factory_data:

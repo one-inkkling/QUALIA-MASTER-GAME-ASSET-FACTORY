@@ -79,7 +79,7 @@ export function BridgesPanel() {
           </div>
           <pre className="code small">{`cd server
 pip install -r requirements.txt
-python asset_compiler_server.py      # → http://127.0.0.1:8765
+python asset_compiler_server.py      # → http://127.0.0.1:8717
 # batch: python asset_compiler_server.py --batch ./sketches --out ./exports`}</pre>
         </Section>
       </div>
