@@ -77,7 +77,7 @@ export function OutfitForge() {
   const [nsMash, setNsMash] = useState(10);
   const [nsMax, setNsMax] = useState(300);
   const [ns3d, setNs3d] = useState(true);
-  const [nsStyles, setNsStyles] = useState<string[]>(['cyberpunk', 'hell', 'clean', 'super_scifi', 'causality', 'qualia']);
+  const [nsStyles, setNsStyles] = useState<string[]>(['cyberpunk', 'hell', 'clean', 'super_scifi', 'causality', 'qualia', 'balanced']);
   const [inboxCount, setInboxCount] = useState<number | null>(null);
   const [setupMsg, setSetupMsg] = useState('');
   const [drag, setDrag] = useState(false);

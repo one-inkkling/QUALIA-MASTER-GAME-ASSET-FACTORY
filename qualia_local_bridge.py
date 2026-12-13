@@ -490,6 +490,24 @@ STYLES: dict[str, dict[str, Any]] = {
             "Artifacts_Jewelry": "sync-crown temple headband, pristine-rot iridescent ring set and soul-pearl pendant",
         },
     },
+    "balanced": {
+        "label": "Balanced Sci-Fi Armor (60-30-10 palette, open cut-out windows)",
+        "intro": "Take the silhouette, cut-out placement and armour layout from image 1 and rebuild it as a 9-piece modular BALANCED SCI-FI ARMOUR kit with a disciplined 60-30-10 colour rule: "
+                 "60% one dominant matte base colour sampled from the reference (the fitted catsuit-style undersuit fabric), 30% one secondary colour for the hard armour plates and panels, "
+                 "and only 10% one glowing accent colour, used for thin seam lines, edge trims and small emissive details. No more than three hues in total, no rainbow gradients, "
+                 "consistent material roughness per colour, clean readable panel lines, symmetric left and right pieces, and every cut-out window kept as a crisp open hole with a trimmed rim.",
+        "slots": {
+            "Outer_Top": "cropped hard-shell shoulder mantle or high-collar armour jacket in the secondary colour with accent seam lines",
+            "Mid_Top": "contoured chest carapace and rib-plate harness in the secondary colour with an open geometric centre window framed by accent trim",
+            "Inner_Top": "fitted high-neck sleeved undersuit top in the dominant base colour with open shoulder and side cut-out windows and smooth matte fabric",
+            "Undergarments": "fitted base-layer set in the dominant base colour with clean bonded seams",
+            "Outer_Bottom": "segmented hip tasset plates and a short layered panel skirt in the secondary colour with accent edge lines",
+            "Inner_Bottom": "fitted high-waist undersuit leggings in the dominant base colour with open thigh cut-out windows and knee armour plates",
+            "Footwear": "pair of armoured knee-high boots with plated shins in the secondary colour and thin accent glow lines on the soles",
+            "Masks_Neck": "slim armoured collar gorget and a half-face visor in the secondary colour with a single accent light strip",
+            "Artifacts_Jewelry": "left and right armoured forearm bracers and gloves, a utility belt with small accent-lit modules and a simple ear comm piece",
+        },
+    },
     "armor": {
         "label": "Cloth -> Heavy Armor Set",
         "intro": "Transform the clothing from image 1 into a full hard-surface RPG heavy ARMOR set laid out as a 9-piece modular kit, translating every garment into interlocking ballistic plates while keeping the palette, trims and silhouette language of the reference.",
@@ -2507,7 +2525,7 @@ def build_app():
     # ── night shift ──
     @app.post("/api/v1/night-shift/start")
     def night_start(cfg: dict[str, Any] = Body(default={})):
-        styles = [s for s in (cfg.get("styles") or ["cyberpunk", "hell", "clean", "super_scifi", "causality", "qualia"]) if s in STYLES]
+        styles = [s for s in (cfg.get("styles") or ["cyberpunk", "hell", "clean", "super_scifi", "causality", "qualia", "balanced"]) if s in STYLES]
         n = NIGHT.plan(Path(cfg.get("refs_dir") or INBOX), styles, int(cfg.get("per_ref", 2)), int(cfg.get("mashups", 10)), bool(cfg.get("dual_reality", False)),
                        bool(cfg.get("do_3d", True)), bool(cfg.get("pattern", False)), str(cfg.get("direction", "")), int(cfg.get("max_designs", 300)))
         if n == 0 and not any(i.get("state") == "queued" for i in NIGHT.state.get("items", [])):
@@ -2690,7 +2708,7 @@ def main() -> None:
     if args.night_shift:
         def _kick() -> None:
             time.sleep(3)
-            NIGHT.plan(INBOX, ["cyberpunk", "hell", "clean", "super_scifi", "causality", "qualia"], 2, 10, False, True, False, "", 300)
+            NIGHT.plan(INBOX, ["cyberpunk", "hell", "clean", "super_scifi", "causality", "qualia", "balanced"], 2, 10, False, True, False, "", 300)
             NIGHT.start()
         threading.Thread(target=_kick, daemon=True).start()
     BROKER.start(args.port)
