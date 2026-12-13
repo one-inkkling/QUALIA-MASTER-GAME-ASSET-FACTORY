@@ -1175,7 +1175,39 @@ def _exposed_faces(m: Mesh, d: np.ndarray, cand: np.ndarray, res: int = 512) -> 
 # Sharp texture: project the original picture back onto the faces it shows
 # ─────────────────────────────────────────────────────────────────────────────
 
+def reproject_vertex_colors(m: Mesh, cams: dict[str, Cam], views: list[dict]) -> Mesh:
+    """Meshes without UVs (offline silhouettes, untextured uploads): colour every vertex from the view that sees it most
+    head-on (depth tested), blending views by facing weight."""
+    vn = vertex_normals(m.V, m.F)
+    acc = np.zeros((len(m.V), 3), np.float64)
+    wsum = np.zeros(len(m.V))
+    tol = 0.004 * bbox_diag(m.V)
+    for v in views:
+        rgb = v.get("rgb")
+        cam = cams.get(v.get("name", v["view"]))
+        if rgb is None or cam is None:
+            continue
+        zimg = _depth_image(m, cam)
+        P2, Z = cam.project(m.V)
+        xi = np.clip(np.floor(P2[:, 0]).astype(np.int64), 0, cam.W - 1)
+        yi = np.clip(np.floor(P2[:, 1]).astype(np.int64), 0, cam.H - 1)
+        w = np.clip(vn @ cam.dir(), 0, 1) ** 2
+        ok = (w > 0.05) & (Z <= zimg[yi, xi] + tol + 2.0 / cam.s) & v["mask"][yi, xi]
+        if rgb.shape[:2] != (cam.H, cam.W):
+            continue
+        acc[ok] += rgb[yi[ok], xi[ok]].astype(np.float64) * w[ok, None]
+        wsum[ok] += w[ok]
+    out = m.copy()
+    base = m.VC.astype(np.float64) if m.VC is not None else np.full((len(m.V), 3), 160.0)
+    seen = wsum > 1e-6
+    base[seen] = acc[seen] / wsum[seen, None]
+    out.VC = np.clip(base, 0, 255).astype(np.uint8)
+    return out
+
+
 def reproject_texture(m: Mesh, cams: dict[str, Cam], views: list[dict], keep_classes=(GARMENT,), min_size: int = 2048, log=None) -> Mesh:
+    if (m.UV is None or m.tex is None) and views:
+        return reproject_vertex_colors(m, cams, views)
     if m.UV is None or m.tex is None or not views:
         return m
     tex = m.tex
@@ -1279,7 +1311,7 @@ def mannequin_mask(bgr: np.ndarray, subject: np.ndarray) -> np.ndarray:
     n, cc, st, _ = cv2.connectedComponentsWithStats(cand, connectivity=8)
     keep = np.zeros(n, bool)
     keep[np.unique(cc[seed & (cand > 0)])] = True
-    keep[1:] |= st[1:, 4] >= 0.01 * sub.sum()          # big same-colour smooth areas (legs) even when cut off by clothes
+    keep[1:] |= st[1:, 4] >= 0.0015 * sub.sum()        # same-colour smooth areas cut off by clothes (legs, cut-out windows)
     keep[0] = False
     return keep[cc]
 
@@ -1325,6 +1357,16 @@ def photo_labels(bgr: np.ndarray, subject: np.ndarray, skin: Optional[np.ndarray
     lab[sub] = GARMENT
     if skin is not None:
         lab[(skin > 0) & sub] = SKIN
+    # the studio's skin-stripped references paint skin flat #808080: that exact grey is body wherever it forms a patch
+    flat = (np.abs(bgr.astype(np.int16) - 128).max(2) <= 3).astype(np.uint8)
+    flat = cv2.morphologyEx(flat, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, cc, st, _ = cv2.connectedComponentsWithStats(flat, connectivity=8)
+    big = np.zeros(n, bool)
+    big[1:] = st[1:, 4] >= max(20, 0.0004 * sub.sum())
+    studio_grey = big[cc] & sub
+    if studio_grey.any():
+        lab[studio_grey] = SKIN
+        info["studio_grey_pct"] = round(float(studio_grey[sub].mean() * 100), 1)
     if detect_mannequin:
         mq = mannequin_mask(bgr, sub.astype(np.uint8))
         if mq.any():

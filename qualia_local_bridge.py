@@ -125,6 +125,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "sheet_megapixels": 2.0,
     "cell_retries": 2,
     "allow_3d_fallback": True,
+    "trellis_quality": "high",          # draft | high | ultra (Mesh Forge quality profile for every Trellis run)
     "pattern_sheet_height_mm": 1500,
     "broker_url": "http://127.0.0.1:8700",  # Coordinator & App Broker; "" turns the link off
 }
@@ -1928,9 +1929,23 @@ def save_pattern_svgs(bgr: np.ndarray, design_id: str, crop_right_half: bool = F
     return {"dir": str(d), "files": files, "pieces": v["count"], "internal_lines": v["internal_lines"], "mm_per_px": v["mm_per_px"], "sizes_mm": v["sizes_mm"]}
 
 
-def run_trellis(job: dict[str, Any], items: list[dict[str, Any]], design_id: str = "", allow_fallback: Optional[bool] = None, want_fbx: bool = True) -> dict[str, Any]:
-    """items: [{slot, path}] transparent PNGs. Produces /assets/3d_wardrobe/{slot}/{design}_{slot}.glb (+ .fbx)."""
+def _forge_module():
+    try:
+        import qualia_forge_pipeline as fp
+        return fp
+    except Exception:
+        return None
+
+
+def run_trellis(job: dict[str, Any], items: list[dict[str, Any]], design_id: str = "", allow_fallback: Optional[bool] = None, want_fbx: bool = True,
+                quality: Optional[str] = None, forge: Optional[bool] = None) -> dict[str, Any]:
+    """items: [{slot, path}] transparent PNGs. Produces /assets/3d_wardrobe/{slot}/{design}_{slot}.glb (+ .fbx).
+    With the Mesh Forge available the Trellis input is cleaned first and the result is post-processed (caps and inserts
+    removed, thin shell, watertight ZBrush copy); the untouched Trellis mesh is kept as *_trellis_raw.glb."""
     allow_fallback = CFG["allow_3d_fallback"] if allow_fallback is None else allow_fallback
+    quality = quality or str(CFG.get("trellis_quality") or "high")
+    fp = _forge_module()
+    forge = (fp is not None) if forge is None else (forge and fp is not None)
     comfy_on = COMFY.alive()
     wf: Optional[dict[str, Any]] = None
     wf_src = ""
@@ -1938,6 +1953,14 @@ def run_trellis(job: dict[str, Any], items: list[dict[str, Any]], design_id: str
     if comfy_on:
         try:
             wf, wf_src = get_trellis_workflow()
+            if fp is not None:
+                try:
+                    info = COMFY.object_info()
+                except Exception:
+                    info = {}
+                wf, changes = fp.tune_workflow(wf, quality, info)
+                if changes:
+                    job_log(job, f"Trellis {quality} profile: " + "; ".join(changes[:6]))
         except (WorkflowError, Exception) as e:
             wf_err = str(e)
     else:
@@ -1955,7 +1978,8 @@ def run_trellis(job: dict[str, Any], items: list[dict[str, Any]], design_id: str
             glb: Optional[bytes] = None
             if wf is not None:
                 try:
-                    up = COMFY.upload(data, f"qualia_{name}.png")
+                    send = png_bytes(fp.prep_rgba(imread_bytes(data))) if fp is not None else data
+                    up = COMFY.upload(send, f"qualia_{name}.png")
                     patched = patch_workflow(wf, images=[up], seed=random.randint(1, 2**31 - 1), prefix=f"qualia/{name}")
                     job_log(job, f"{slot}: queued in Trellis ({wf_src})", p0)
                     files = COMFY.run(patched, lambda t, p0=p0: job.__setitem__("progress", round(min(p0 + 0.9 / len(items), p0 + (0.9 / len(items)) * (1 - math.exp(-t / 90.0))), 3)))
@@ -1984,6 +2008,15 @@ def run_trellis(job: dict[str, Any], items: list[dict[str, Any]], design_id: str
             if glb is not None:
                 out_glb.write_bytes(glb)
                 entry.update({"glb": asset_url(out_glb), "glb_path": str(out_glb)})
+                if forge and entry.get("engine") == "trellis":
+                    raw = out_glb.with_name(f"{name}_trellis_raw.glb")
+                    shutil.copyfile(out_glb, raw)
+                    post = fp.postprocess_trellis_piece(sys.modules[__name__], raw, imread_bytes(data), slot, lambda m: job_log(job, f"{slot}: {m}"))
+                    if post:
+                        shutil.copyfile(post["shell_glb"], out_glb)
+                        entry["trellis_raw"] = asset_url(raw)
+                        entry["forge"] = {k: (asset_url(Path(v)) if isinstance(v, str) else v) for k, v in post.items()}
+                        job_log(job, f"{slot}: cleaned ({post['caps_removed_faces']} cap faces opened, {post['openings']} openings, thin shell)")
                 if want_fbx:
                     fbx = out_glb.with_suffix(".fbx")
                     if glb_to_fbx_headless(out_glb, fbx):
@@ -2271,6 +2304,7 @@ def build_app():
     async def trellis_3d(
         job_id: str = Form(""), design_id: str = Form(""), slots: str = Form(""), variant: str = Form("real"),
         files: Optional[list[UploadFile]] = File(None), slot: str = Form("Outer_Top"), allow_fallback: Optional[bool] = Form(None), wait: bool = Form(False),
+        quality: str = Form(""), forge: Optional[bool] = Form(None),
     ):
         items: list[dict[str, Any]] = []
         want = [s for s in slots.split(",") if s.strip()] or SLOTS
@@ -2291,7 +2325,7 @@ def build_app():
         if not items:
             raise HTTPException(400, "nothing to convert: slice an outfit first or upload PNG cutouts")
         job = new_job("trellis-3d", design_id or names[0] if names else design_id)
-        fn = lambda j: run_trellis(j, items, design_id, allow_fallback)  # noqa: E731
+        fn = lambda j: run_trellis(j, items, design_id, allow_fallback, quality=quality or None, forge=forge)  # noqa: E731
         if wait:
             job["status"] = "running"
             try:
@@ -2515,6 +2549,13 @@ def build_app():
             except Exception:
                 continue
         return out
+
+    # Mesh Forge (outfit / weapon 3D with real cut-outs) and the live game link register their own routes
+    for _modname in ("qualia_forge_pipeline", "qualia_game_link"):
+        try:
+            __import__(_modname).register(app, sys.modules[__name__])
+        except Exception as _e:  # optional parts must never stop the studio from starting
+            print(f"[QUALIA] {_modname} not loaded: {_e}")
 
     app.mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets")
 
