@@ -16,3 +16,4 @@ inbox/*
 .env
 .mh_wheel/
 coordinator/data/
+blender_assets/skin_maps/

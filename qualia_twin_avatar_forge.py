@@ -32,6 +32,7 @@ import base64
 import json
 import math
 import os
+import sys
 import queue
 import socket
 import struct
@@ -62,7 +63,7 @@ GN_HAIR = "QUALIA_Hair_GeoNodes"
 MAT_SKIN = "QUALIA_OmniSkin_Shader"
 MAT_PROS = "QUALIA_Prosthetic_Alloy"
 MAT_HAIR = "QUALIA_Hair"
-GN_VERSION = 10
+GN_VERSION = 11
 
 _busy = {"lock": False}  # suppress property update cascades while we set many values
 
@@ -1462,6 +1463,47 @@ def ensure_prosthetic_material():
     return mat
 
 
+def skin_map_files(build_if_missing=True):
+    """Realistic skin maps (albedo detail, normal, cavity/roughness/SSS) for the AAA human's UV layout.
+    Built once by qualia_skin_maps.py (the studio does it at install); built here at 2K if they are missing."""
+    npz = human_asset_path()
+    if not npz:
+        return None
+    root = os.path.dirname(os.path.dirname(npz))
+    cands = [os.path.join(os.path.dirname(npz), "skin_maps")]
+    try:
+        cands.append(bpy.utils.user_resource("DATAFILES", path="qualia_skin_maps", create=True))
+    except Exception:
+        pass
+    for d in cands:
+        j = os.path.join(d, "skin_maps.json")
+        if os.path.exists(j):
+            try:
+                info = json.load(open(j, encoding="utf-8"))
+                files = {k: os.path.join(d, os.path.basename(v)) for k, v in info["files"].items()}
+                if all(os.path.exists(f) for f in files.values()):
+                    return files
+            except Exception:
+                pass
+    if not build_if_missing:
+        return None
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    try:
+        import qualia_skin_maps as qsm
+    except Exception as e:
+        print("QUALIA: skin map generator not found:", e)
+        return None
+    for d in cands:
+        try:
+            os.makedirs(d, exist_ok=True)
+            info = qsm.build_maps(2048, qsm.Path(d), qsm.Path(npz))
+            return {k: os.path.join(d, os.path.basename(v)) for k, v in info["files"].items()}
+        except Exception as e:
+            print("QUALIA: could not build skin maps in", d, e)
+    return None
+
+
 def ensure_skin_material():
     """One procedural material; every state is a slider (Value node `Q_<state>`)."""
     mat = bpy.data.materials.get(MAT_SKIN)
@@ -1520,6 +1562,41 @@ def ensure_skin_material():
     tone = node("ShaderNodeRGB")
     tone.name = tone.label = "Q_tone"
     tone.outputs[0].default_value = (0.78, 0.52, 0.42, 1.0)
+    # realistic skin maps (UV space): tone x detail, pores / micro-wrinkle normal map, roughness, SSS thickness
+    maps = skin_map_files()
+    tex = {}
+    if maps:
+        uvn = node("ShaderNodeUVMap")
+        uvn.uv_map = "UVMap"
+        for key, colorspace in (("detail", "sRGB"), ("normal", "Non-Color"), ("rgs", "Non-Color")):
+            img = bpy.data.images.get("QUALIA_skin_" + key)
+            if img is None or bpy.path.abspath(img.filepath) != maps[key]:
+                try:
+                    img = bpy.data.images.load(maps[key], check_existing=True)
+                    img.name = "QUALIA_skin_" + key
+                except Exception:
+                    img = None
+            if img is None:
+                tex = {}
+                break
+            img.colorspace_settings.name = colorspace
+            tn = node("ShaderNodeTexImage")
+            tn.image = img
+            tn.interpolation = "Cubic" if key == "normal" else "Linear"
+            Lk.new(uvn.outputs[0], tn.inputs["Vector"])
+            tex[key] = tn
+    base_tone = tone.outputs[0]
+    if tex:
+        mul = node("ShaderNodeMix", data_type="RGBA", blend_type="MULTIPLY")
+        mul.inputs[0].default_value = 1.0
+        Lk.new(tone.outputs[0], mul.inputs[6])
+        Lk.new(tex["detail"].outputs["Color"], mul.inputs[7])
+        x2 = node("ShaderNodeVectorMath", operation="SCALE")
+        Lk.new(mul.outputs[2], x2.inputs[0])
+        x2.inputs["Scale"].default_value = 2.0
+        base_tone = x2.outputs[0]
+        rgs = node("ShaderNodeSeparateColor")
+        Lk.new(tex["rgs"].outputs["Color"], rgs.inputs[0])
     tc = node("ShaderNodeTexCoord")
     obj = tc.outputs["Object"]
     geo = node("ShaderNodeNewGeometry")
@@ -1561,7 +1638,7 @@ def ensure_skin_material():
     weather = math_("MULTIPLY", S["weathering"], keep)
     zombie = math_("MULTIPLY", S["zombie"], keep)
     # colour stack
-    c = mix(math_("MULTIPLY", math_("SUBTRACT", pore, 0.5), math_("MULTIPLY", S["pores"], 0.25)), tone.outputs[0], (0.45, 0.25, 0.2, 1))
+    c = mix(math_("MULTIPLY", math_("SUBTRACT", pore, 0.5), math_("MULTIPLY", S["pores"], 0.25 if not tex else 0.05)), base_tone, (0.45, 0.25, 0.2, 1))
     c = mix(math_("MULTIPLY", weather, math_("MULTIPLY", blotch, 0.9), clamp=True), c, (0.36, 0.22, 0.17, 1))
     scar_line = math_("MULTIPLY", math_("LESS_THAN", scar, 0.035), weather)
     c = mix(scar_line, c, (0.86, 0.66, 0.62, 1))
@@ -1586,6 +1663,13 @@ def ensure_skin_material():
     bump.inputs["Strength"].default_value = 0.6
     bump.inputs["Distance"].default_value = 0.004
     Lk.new(h, bump.inputs["Height"])
+    if tex:
+        nm = node("ShaderNodeNormalMap")
+        nm.uv_map = "UVMap"
+        Lk.new(tex["normal"].outputs["Color"], nm.inputs["Color"])
+        # pores slider drives the real normal map; the procedural pore bump is kept tiny
+        Lk.new(math_("MULTIPLY", math_("ADD", 0.35, math_("MULTIPLY", S["pores"], 1.3)), math_("SUBTRACT", 1.0, S["chrome"], clamp=True)), nm.inputs["Strength"])
+        Lk.new(nm.outputs[0], bump.inputs["Normal"])
     # emission: glowing veins + healing band + nebula
     vein_line = math_("MULTIPLY", math_("LESS_THAN", veins, 0.02), S["glow"])
     em = mix(vein_line, (0, 0, 0, 1), (0.1, 0.9, 1.0, 1))
@@ -1620,12 +1704,12 @@ def ensure_skin_material():
     bnoise.inputs["Detail"].default_value = 2.0
     strokes = math_("GREATER_THAN", bnoise.outputs[0], 0.44)
     brows_v = val("brows", 0.7)
-    brow_zone = math_("POWER", attr("q_brows"), 0.7)
+    brow_zone = math_("POWER", attr("q_brows"), 1.6 if tex else 0.7)
     brow_m = math_("MULTIPLY", math_("MULTIPLY", strokes, brow_zone), brows_v)
     brow_rgb = node("ShaderNodeRGB")
     brow_rgb.name = brow_rgb.label = "Q_brow_color"
     brow_rgb.outputs[0].default_value = (0.03, 0.02, 0.02, 1)
-    c = mix(math_("MINIMUM", math_("ADD", math_("MULTIPLY", brow_m, 0.95), math_("MULTIPLY", brow_zone, math_("MULTIPLY", brows_v, 0.55))), 1.0), c, brow_rgb.outputs[0])
+    c = mix(math_("MINIMUM", math_("ADD", math_("MULTIPLY", brow_m, 0.9), math_("MULTIPLY", brow_zone, math_("MULTIPLY", brows_v, 0.18 if tex else 0.55))), 1.0), c, brow_rgb.outputs[0])
     hair_rgb = node("ShaderNodeRGB")
     hair_rgb.name = hair_rgb.label = "Q_hair_color"
     hair_rgb.outputs[0].default_value = (0.05, 0.03, 0.08, 1)
@@ -1633,14 +1717,21 @@ def ensure_skin_material():
     Lk.new(c, bsdf.inputs["Base Color"])
     Lk.new(bump.outputs[0], bsdf.inputs["Normal"])
     Lk.new(S["chrome"], bsdf.inputs["Metallic"])
-    rough = math_("MULTIPLY", math_("ADD", 0.42, math_("MULTIPLY", weather, 0.25)), math_("SUBTRACT", 1.0, math_("MULTIPLY", S["chrome"], 0.9)), clamp=True)
+    rough_base = rgs.outputs["Green"] if tex else 0.42
+    rough = math_("MULTIPLY", math_("ADD", rough_base, math_("MULTIPLY", weather, 0.25)), math_("SUBTRACT", 1.0, math_("MULTIPLY", S["chrome"], 0.9)), clamp=True)
+    if tex and "Specular IOR Level" in bsdf.inputs:
+        # cavity: pores and creases catch less specular light
+        Lk.new(math_("MULTIPLY", rgs.outputs["Red"], 0.55), bsdf.inputs["Specular IOR Level"])
     Lk.new(rough, bsdf.inputs["Roughness"])
     Lk.new(alpha, bsdf.inputs["Alpha"])
     for key, value in (("Subsurface Weight", None), ("Subsurface Scale", 0.012), ("Emission Color", None), ("Emission Strength", None)):
         if key not in bsdf.inputs:
             continue
         if key == "Subsurface Weight":
-            Lk.new(math_("MULTIPLY", math_("ADD", 0.25, math_("MULTIPLY", stretch, 0.6)), math_("SUBTRACT", 1.0, S["chrome"], clamp=True), clamp=True), bsdf.inputs[key])
+            sss_w = math_("MULTIPLY", math_("ADD", 0.25, math_("MULTIPLY", stretch, 0.6)), math_("SUBTRACT", 1.0, S["chrome"], clamp=True), clamp=True)
+            if tex:
+                sss_w = math_("MULTIPLY", sss_w, math_("ADD", 0.45, math_("MULTIPLY", rgs.outputs["Blue"], 0.9)), clamp=True)
+            Lk.new(sss_w, bsdf.inputs[key])
         elif key == "Emission Color":
             Lk.new(em, bsdf.inputs[key])
         elif key == "Emission Strength":
@@ -1686,7 +1777,9 @@ def apply_skin_params(context=None):
         hn.outputs[0].default_value = (*[max(0.0, x * 0.8) for x in p.hair_color], 1.0)
     bn = nt.nodes.get("Q_brow_color")
     if bn is not None:
-        bn.outputs[0].default_value = (*[x * 0.7 for x in p.hair_color], 1.0)
+        # brows: the hair colour pulled toward a natural dark brown, so stylised hair colours still give believable brows
+        nat = (0.028, 0.016, 0.010)
+        bn.outputs[0].default_value = (*[0.5 * x * 0.7 + 0.5 * n for x, n in zip(p.hair_color, nat)], 1.0)
     em = bpy.data.materials.get("QUALIA_Eyes")
     if em is not None and em.node_tree.nodes.get("Q_eye_color") is not None:
         em.node_tree.nodes["Q_eye_color"].outputs[0].default_value = (*p.eye_color, 1.0)
@@ -3343,10 +3436,87 @@ def bake_game_mesh(context, av):
     return obj
 
 
+def bake_skin_to_game_mesh(context, body, game, size=2048):
+    """Bake the live skin shader (tone x detail maps, pores normal, roughness, every skin state) onto the game mesh's
+    own UVs, so GLB / FBX exports carry real skin textures. Cycles selected-to-active, CPU friendly."""
+    mat = bpy.data.materials.get(MAT_SKIN)
+    if mat is None or not any(n.type == "TEX_IMAGE" for n in mat.node_tree.nodes):
+        return None
+    scene = context.scene
+    saved = (scene.render.engine, scene.cycles.samples if hasattr(scene, "cycles") else None)
+    sel = [(o, o.select_get()) for o in context.view_layer.objects]
+    hid = [(o, o.hide_get()) for o in (body, game)]
+    out = {}
+    try:
+        scene.render.engine = "CYCLES"
+        scene.cycles.samples = 4
+        scene.cycles.device = "CPU"
+        bk = scene.render.bake
+        bk.use_selected_to_active = True
+        bk.cage_extrusion = 0.004
+        bk.max_ray_distance = 0.02
+        bk.margin = 16
+        gm = bpy.data.materials.new("QUALIA_Skin_Game")
+        gm.use_nodes = True
+        nt = gm.node_tree
+        bsdf = nt.nodes.get("Principled BSDF")
+        game.data.materials.clear()
+        game.data.materials.append(gm)
+        for o in (body, game):
+            o.hide_set(False)
+        for o in context.view_layer.objects:
+            o.select_set(False)
+        body.select_set(True)
+        game.select_set(True)
+        context.view_layer.objects.active = game
+        for key, btype, cs in (("color", "DIFFUSE", "sRGB"), ("normal", "NORMAL", "Non-Color"), ("roughness", "ROUGHNESS", "Non-Color")):
+            img = bpy.data.images.new(f"QUALIA_game_skin_{key}", size, size, alpha=False, float_buffer=False)
+            img.colorspace_settings.name = cs
+            tn = nt.nodes.new("ShaderNodeTexImage")
+            tn.image = img
+            tn.location = (-600, {"color": 300, "normal": -300, "roughness": 0}[key])
+            nt.nodes.active = tn
+            if btype == "DIFFUSE":
+                bk.use_pass_direct = False
+                bk.use_pass_indirect = False
+                bk.use_pass_color = True
+            bpy.ops.object.bake(type=btype, normal_space="TANGENT") if btype == "NORMAL" else bpy.ops.object.bake(type=btype)
+            img.pack()
+            out[key] = tn
+        nt.links.new(out["color"].outputs["Color"], bsdf.inputs["Base Color"])
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        sep.location = (-300, 0)
+        nt.links.new(out["roughness"].outputs["Color"], sep.inputs[0])
+        nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+        nm = nt.nodes.new("ShaderNodeNormalMap")
+        nm.location = (-300, -300)
+        nt.links.new(out["normal"].outputs["Color"], nm.inputs["Color"])
+        nt.links.new(nm.outputs["Normal"], bsdf.inputs["Normal"])
+        if "Subsurface Weight" in bsdf.inputs:
+            bsdf.inputs["Subsurface Weight"].default_value = 0.2
+        return {k: v.image.name for k, v in out.items()}
+    except Exception as e:
+        print("[QUALIA] skin bake skipped:", e)
+        return None
+    finally:
+        scene.render.engine = saved[0]
+        if saved[1] is not None:
+            scene.cycles.samples = saved[1]
+        for o, h in hid:
+            o.hide_set(h)
+        for o, v in sel:
+            try:
+                o.select_set(v)
+            except Exception:
+                pass
+
+
 def export_avatar(context, av, filepath, fmt="GLB"):
     """Game-ready export: armature + baked skinned mesh + worn garments (+ baked hair) + animation."""
     context = context or bpy.context
     game = bake_game_mesh(context, av)
+    body = child_by_role(av, "body")
+    skin_baked = bake_skin_to_game_mesh(context, body, game, int(getattr(_props(context), "skin_bake_size", 2048) or 2048)) if body is not None else None
     objs = [av, game]
     temp = []
     for c in av.children:
@@ -3393,7 +3563,7 @@ def export_avatar(context, av, filepath, fmt="GLB"):
                 o.hide_set(h)
         for o in temp:
             bpy.data.objects.remove(o, do_unlink=True)
-    return {"file": filepath, "objects": len(objs), "format": fmt.upper()}
+    return {"file": filepath, "objects": len(objs), "format": fmt.upper(), "skin_textures": bool(skin_baked)}
 
 
 def convert_glb_to_fbx(context, glb, fbx):
