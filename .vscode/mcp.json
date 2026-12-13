@@ -1,0 +1,12 @@
+{
+  "servers": {
+    "qualia-factory": {
+      "type": "http",
+      "url": "http://127.0.0.1:8717/mcp"
+    },
+    "qualia-broker": {
+      "type": "http",
+      "url": "http://127.0.0.1:8700/mcp"
+    }
+  }
+}
