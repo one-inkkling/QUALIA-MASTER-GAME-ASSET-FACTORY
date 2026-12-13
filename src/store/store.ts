@@ -8,7 +8,7 @@ import { PROJECT_KEY, debouncedIdbStorage } from './idbStorage';
 import { nowIso, snake, uid } from '../lib/util';
 import { defaultPbr } from '../lib/pbr';
 
-export type Tab = 'pipeline' | 'concept' | 'forge' | 'weaver' | 'vault' | 'graph' | 'outfit' | 'avatar' | 'bridges';
+export type Tab = 'pipeline' | 'concept' | 'forge' | 'weaver' | 'vault' | 'graph' | 'outfit' | 'avatar' | 'mesh' | 'bridges';
 
 export interface Toast {
   id: string;

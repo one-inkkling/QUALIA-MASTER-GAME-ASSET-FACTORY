@@ -79,6 +79,28 @@ Press **⚡ WORK** and every queued inbox item and every `Idea` asset runs throu
   - Drag a tag onto an asset card, the inspector or a graph node to wire it into the JSON.
   - Double-click a tag to rename it. This is a global alias: every connected asset updates.
 - **C · Ontology Graph:** a force-directed node graph, or a Category → Asset → Tag tree. Tags can be dropped onto nodes here too.
+- **G · Mesh Forge:** photos → clean, game-ready 3D (`qualia_mesh_forge.py`, `qualia_forge_pipeline.py`).
+  - **Outfit → wearable 3D.** Drop a front photo, plus side/back views or a turnaround sheet if you have them.
+    - Trellis runs on your ComfyUI with a **draft / high / ultra** profile and best-of-N seeds (the best is picked by silhouette match).
+    - The result is aligned to the photos. Every face is labelled garment / skin / background from the photo.
+    - Body and skin faces are deleted, so the cut-outs stay **open** (no grey inserts). Studio-grey mannequins and pedestals are ignored.
+    - The garment is rebuilt as a thin shell (2.5 mm by default) with the photo texture reprojected.
+    - Each piece gets three files:
+      - `*_shell.glb`: the game-ready thin shell
+      - `*_surface.glb`: the single-layer surface
+      - `*_closed.obj`: every hole filled, watertight, for ZBrush
+    - Optional: Blender QuadriFlow quad retopology with a baked texture.
+    - Mode **isolated** is for product shots of a garment on its own.
+  - **Weapon → 3D.** Front and side photos become a textured, watertight mesh, through Trellis or, offline, a visual hull. It is copied to `Artifacts_Jewelry`.
+  - **Game Link.** Finds Unreal 5, Unity and Godot 4 projects on your drives. **Link** writes a small live-link script into the project; your `.uproject`, `manifest.json` and `project.godot` are backed up as `*.qualia_bak` first. Every new forge result is then pushed to the running editor or game:
+    - **Unreal:** actors tagged `QualiaSlot_<slot>`, or the player pawn during PIE.
+    - **Unity:** a `QualiaSlot` component (uses glTFast).
+    - **Godot:** nodes in the group `qualia_<slot>`.
+- **Realistic skin:** `qualia_skin_maps.py` builds 4K pore / micro-wrinkle / melanin / redness / freckle detail, normal, roughness, cavity and SSS maps for the AAA human (the first launch builds them in the background). Avatar export bakes them onto the game mesh, so GLB/FBX ship with skin textures.
+- **VS Code / agents:** the engine speaks MCP at `http://127.0.0.1:8717/mcp`, already registered in `.vscode/mcp.json`. Tools:
+  - `forge_outfit`, `forge_weapon`, `job_status`
+  - `list_wardrobe`
+  - `game_projects`, `game_link`, `game_push`
 - **D · API Bridges:** live status dots, URLs, tests and logs. All bridge code lives in `src/services/AssetPipelineAPI.ts`.
 
 ## Bridges

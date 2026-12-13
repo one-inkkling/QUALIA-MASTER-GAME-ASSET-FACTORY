@@ -65,6 +65,8 @@ export function OutfitForge() {
   const [dual, setDual] = useState(false);
   const [pattern, setPattern] = useState(false);
   const [strip, setStrip] = useState(true);
+  const [tQuality, setTQuality] = useState('high');
+  const [tForge, setTForge] = useState(true);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [log, setLog] = useState<string[]>(['Drop an outfit photo, then press 1.']);
@@ -135,8 +137,10 @@ export function OutfitForge() {
     if (!res) return;
     const fd = new FormData();
     fd.append('design_id', res.design_id);
+    fd.append('quality', tQuality);
+    fd.append('forge', String(tForge));
     setBusy(true);
-    say('Sending cutouts to Trellis 3D…');
+    say(`Sending cutouts to Trellis 3D (${tQuality})…`);
     try {
       const r = await engine<{ job_id: string }>('/api/v1/trellis-3d', { method: 'POST', body: fd });
       const j = await followJob<TrellisResult>(r.job_id, track);
@@ -325,6 +329,16 @@ export function OutfitForge() {
           <button className="btn big-step" disabled={busy || !res?.ok_count} onClick={() => void trellis()}>
             <i>2</i>Send to Trellis 3D
           </button>
+          <div className="row">
+            <select value={tQuality} onChange={(e) => setTQuality(e.target.value)} title="Trellis sampling / texture profile">
+              <option value="draft">Trellis: draft (fast)</option>
+              <option value="high">Trellis: high</option>
+              <option value="ultra">Trellis: ultra (sharpest)</option>
+            </select>
+            <label className="check" title="Open the neck/arm/leg caps Trellis closes, keep the raw mesh next to it">
+              <input type="checkbox" checked={tForge} onChange={(e) => setTForge(e.target.checked)} /> Open cut-outs
+            </label>
+          </div>
           <button className="btn big-step" disabled={busy || !tre} onClick={toBlender}>
             <i>3</i>Push to Blender Avatar
           </button>

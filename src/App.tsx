@@ -13,6 +13,7 @@ import { OntologyGraph } from './components/OntologyGraph';
 import { BridgesPanel } from './components/BridgesPanel';
 import { OutfitForge } from './components/OutfitForge';
 import { AvatarForge } from './components/AvatarForge';
+import { MeshForge } from './components/MeshForge';
 import { ConceptForge } from './components/ConceptForge';
 import { JobQueue } from './components/JobQueue';
 
@@ -24,6 +25,7 @@ const TABS: { id: Tab; label: string; hint: string }[] = [
   { id: 'vault', label: 'C · Asset Vault', hint: 'Browser, filter matrix, Objective Information JSON' },
   { id: 'graph', label: 'C · Ontology Graph', hint: 'Node graph of assets ↔ tags' },
   { id: 'outfit', label: 'E · Outfit Forge', hint: 'Photo → 9-slot breakdown → Trellis 3D → Blender, patterns, Night Shift' },
+  { id: 'mesh', label: 'G · Mesh Forge', hint: 'Photos → wearable 3D garments with real cut-outs, weapons, live Game Link (UE5 / Unity / Godot)' },
   { id: 'avatar', label: 'F · Avatar Forge', hint: 'Live control of the Blender human & creature engines' },
   { id: 'bridges', label: 'D · API Bridges', hint: 'ComfyUI, Unreal MCP, LLM, Python compiler' },
 ];
@@ -159,6 +161,7 @@ export default function App() {
               {tab === 'graph' && <OntologyGraph />}
               {tab === 'outfit' && <OutfitForge />}
               {tab === 'avatar' && <AvatarForge />}
+              {tab === 'mesh' && <MeshForge />}
               {tab === 'bridges' && <BridgesPanel />}
             </>
           )}

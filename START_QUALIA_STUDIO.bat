@@ -41,18 +41,20 @@ echo  [1/4] Creating the private Python environment (.venv) ...
 if errorlevel 1 goto fail_venv
 
 :have_venv
-if exist "%VENV%\.qualia_deps_v3" goto deps_ok
+if exist "%VENV%\.qualia_deps_v4" goto deps_ok
 echo  [2/4] Installing packages (first run only - needs internet once) ...
 "%PYEXE%" -m pip install --upgrade pip >nul 2>nul
-"%PYEXE%" -m pip install fastapi "uvicorn[standard]" websockets opencv-python numpy pillow requests python-multipart pywebview
+"%PYEXE%" -m pip install fastapi "uvicorn[standard]" websockets opencv-python numpy pillow requests python-multipart pywebview trimesh scipy fast-simplification
 if errorlevel 1 goto fail_pip
-echo ok> "%VENV%\.qualia_deps_v3"
+echo ok> "%VENV%\.qualia_deps_v4"
 echo        optional: AI clothing segmentation (rembg) ...
 "%PYEXE%" -m pip install rembg onnxruntime
 if errorlevel 1 echo        rembg could not be installed - the built-in OpenCV method will be used instead.
 echo        optional: mesh tools for the existing compiler API ...
 "%PYEXE%" -m pip install trimesh shapely scipy mapbox-earcut
 if errorlevel 1 echo        mesh tools could not be installed - the legacy /api routes stay off, everything else works.
+echo        background: building 4K realistic skin maps (pores, wrinkles, SSS) ...
+start "QUALIA skin maps" /min /low "%PYEXE%" qualia_skin_maps.py --size 4096
 goto addon
 
 :deps_ok

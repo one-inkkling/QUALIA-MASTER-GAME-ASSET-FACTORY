@@ -366,3 +366,12 @@ pre.json.tall { max-height: 340px; }
 .grid-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 label.btn { display: inline-flex; align-items: center; cursor: pointer; }
 @media (max-width: 1100px) { .outfit, .af-grid { grid-template-columns: 1fr; } .slot-grid { grid-template-columns: 1fr 1fr; } }
+
+/* ── G · Mesh Forge ─────────────────────────────────────────── */
+.mesh-forge .outfit-main { min-width: 0; }
+.btn.pri { background: var(--accent, #ffcf3f); color: #14110a; border-color: transparent; font-weight: 700; }
+.btn.pri:disabled { opacity: .45; }
+.mini-table { width: 100%; border-collapse: collapse; font-size: 12px; margin: 6px 0; }
+.mini-table th, .mini-table td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line2, #2a2a35); vertical-align: top; }
+.mini-table th { opacity: .7; font-weight: 600; }
+.mini-table td a { margin-right: 8px; }
